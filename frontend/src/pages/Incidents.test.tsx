@@ -195,3 +195,29 @@ it('highlights an emergency outside chat until the acknowledgement is confirmed'
   act(() => feed.send('chat:message', alert));
   expect(screen.queryByRole('alert')).toBeNull();
 });
+
+it('opens a read-only review and reconstructs the map before a participant left', async () => {
+  const { Review } = await import('./Incidents');
+  const events = [
+    { type: 'participant.joined', actorId: 'a', name: 'Lee' },
+    { type: 'participant.location', actorId: 'a', latitude: 18, longitude: 73 },
+    { type: 'participant.left', actorId: 'a' },
+  ].map((data, i) => ({ data, sequence: i + 1, recordedAt: i + 1 }));
+  const fetch = vi.fn(async () => Response.json({
+    incident: { name: 'Closed site', startedAt: 1, endedAt: 4 },
+    participants: [{ id: 'a', name: 'Lee', joinedAt: 1, leftAt: 3 }], events, cursor: 3, more: false,
+  }));
+  vi.stubGlobal('fetch', fetch);
+  render(<MemoryRouter initialEntries={['/review/abc#' + invitation]} future={{v7_startTransition: true, v7_relativeSplatPath: true}}>
+    <Routes><Route path="/review/:id" element={<Review/>}/></Routes>
+  </MemoryRouter>);
+  expect(await screen.findByText('Closed site')).toBeVisible();
+  expect(await screen.findByTestId('map')).not.toHaveTextContent('Lee');
+  fireEvent.change(screen.getByLabelText('Activity type'), { target: { value: 'All events' } });
+  fireEvent.click(screen.getByRole('button', { name: /Lee moved/ }));
+  expect(screen.getByTestId('map')).toHaveTextContent('Lee');
+  expect(screen.getByText('Pick position')).toBeDisabled();
+  expect(screen.queryByText('End incident')).toBeNull();
+  expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/abc/review?after=0'),
+    expect.objectContaining({ method: 'GET', headers: expect.objectContaining({ Authorization: 'Bearer ' + invitation }) }));
+});

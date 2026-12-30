@@ -1,6 +1,7 @@
 import type { Server } from 'socket.io';
-import { SIM_SITE } from '@cockpit/protocol';
+import { SIM_SITE, parseTopic } from '@cockpit/protocol';
 import type { ChatMessage, AnnotationChange, AnnotationResult, LocatedParticipant, MapPoint, PublishMessage } from '@cockpit/protocol';
+import { Recorder } from './recorder.js';
 import { Fleet } from './fleet.js';
 import { hash } from './router.js';
 import type { IncidentStore } from './store.js';
@@ -19,8 +20,29 @@ export function attachIncidentRooms(io: Server, store: IncidentStore, org: strin
   const assignments = new Map<string, string[]>();
   let flushTimer: ReturnType<typeof setTimeout> | undefined;
 
+  const recorder = new Recorder(store);
+  // Recording follows the incident lifetime, including periods with no sockets.
+  function start(id: string) {
+    const ids = store.droneIds(id);
+    assignments.set(id, ids);
+    recorder.capture(id, fleet.snapshot(ids).drones);
+  }
+  for (const id of store.openIds()) start(id);
+
+  function simulator(description: string, deviceId?: string) {
+    for (const [id, ids] of assignments) {
+      if (deviceId && !ids.includes(deviceId)) continue;
+      store.append(id, { type: 'simulator.event', actorId: null,
+        description: deviceId ? deviceId + ' · ' + description : description });
+    }
+  }
+
   function broadcast() {
-    for (const [id, ids] of assignments) ns.to(room(id)).emit('fleet', fleet.snapshot(ids));
+    for (const [id, ids] of assignments) {
+      const snapshot = fleet.snapshot(ids);
+      recorder.capture(id, snapshot.drones);
+      ns.to(room(id)).emit('fleet', snapshot);
+    }
   }
 
   function refresh(id: string) {
@@ -74,7 +96,8 @@ export function attachIncidentRooms(io: Server, store: IncidentStore, org: strin
       if (!owner || !Array.isArray(ids) || !ids.length || ids.length > allowed.size
         || new Set(ids).size !== ids.length || !ids.every(key => allowed.has(key))) return reply(false);
       store.assignDrones(id, actorId, ids);
-      assignments.set(id, ids);
+      recorder.forget(id);
+      start(id);
       ns.to(room(id)).emit('fleet', fleet.snapshot(ids));
       reply(true);
     });
@@ -107,7 +130,6 @@ export function attachIncidentRooms(io: Server, store: IncidentStore, org: strin
     });
 
     socket.on('disconnect', () => {
-      if (!ns.adapter.rooms.has(room(id))) assignments.delete(id);
       if (online(actorId) || store.get(id)?.endedAt !== null) return;
       if (store.participants(id).some(p => p.id === actorId && p.leftAt === null)) {
         store.append(id, { type: 'participant.disconnected', actorId });
@@ -117,13 +139,18 @@ export function attachIncidentRooms(io: Server, store: IncidentStore, org: strin
   });
 
   return {
-    refresh,
+    refresh, start, simulator,
+    stop() {
+      clearTimeout(flushTimer);
+      assignments.clear();
+    },
     drone(id: string, deviceId = 'drone-1') {
       if (!(assignments.get(id) ?? store.droneIds(id)).includes(deviceId)) return null;
       const d = fleet.device(deviceId);
       return d.connected && d.position ? { ...d.position, name: d.name } : null;
     },
     simStatus(connected: boolean) {
+      if (fleet.connected !== connected) simulator(connected ? 'Simulator connected' : 'Simulator disconnected');
       fleet.connected = connected;
       broadcast();
     },
@@ -133,6 +160,10 @@ export function attachIncidentRooms(io: Server, store: IncidentStore, org: strin
     },
     kick: () => ns.disconnectSockets(true),
     revoke(id: string, memberId?: string) {
+      if (!memberId) {
+        assignments.delete(id);
+        recorder.forget(id);
+      }
       const target = memberId ? person(memberId) : room(id);
       ns.to(target).emit('revoked', memberId ? 'left' : 'ended');
       ns.in(target).disconnectSockets(true);
@@ -141,6 +172,11 @@ export function attachIncidentRooms(io: Server, store: IncidentStore, org: strin
     deliver(msg: PublishMessage, at: number) {
       const changed = fleet.ingest(msg, at);
       if (!changed) return;
+      const topic = parseTopic(msg.topic);
+      if (topic?.attribute === 'alerts') {
+        const alert = msg.payload as { message?: unknown };
+        if (typeof alert?.message === 'string') simulator('Alert · ' + alert.message, topic.deviceId);
+      }
       if (changed === 'catalog') ns.to('owners').emit('catalog', fleet.catalog());
       if (changed !== 'reading') return broadcast();
       // Combine each simulator tick into one delivery per room.

@@ -83,6 +83,7 @@ export function useLiveRoom(id: string, token: string, ownerLeft: boolean) {
         const initial = await requestRoom<IncidentRoom>('/' + id, token);
         if (cancelled) return;
         isOwner = Boolean(initial.invitation);
+        if (initial.reviewKey) sessionStorage.setItem('review:' + id, initial.reviewKey);
         setRoom(initial);
         setMembers(initial.participants.map(p => ({ ...p, online: false })));
         socket.connect();

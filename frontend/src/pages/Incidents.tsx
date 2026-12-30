@@ -7,6 +7,7 @@ import type { Annotation, AnnotationChange, MapPoint, SharedLocation } from '@co
 import { AccessError, newSecret, requestRoom } from '../api/incidents';
 import { addVertex, AnnotationList, DrawingTools, type Draft } from './Annotations';
 import { Chat, Receipt } from './Chat';
+import { Timeline } from './Timeline';
 import { useLiveRoom } from './useLiveRoom';
 import './incidents.css';
 
@@ -113,6 +114,15 @@ function elapsed(start: number) {
     .map(n => String(n).padStart(2, '0')).join(':');
 }
 
+export function Review() {
+  const { id = '' } = useParams();
+  const token = useLocation().hash.slice(1);
+  if (!/^[a-f0-9]{64}$/.test(token)) return <Notice title="Private review link required"/>;
+  return <Frame><section className="sheet review"><Timeline id={id} token={token} review/>
+    <Link className="back" to="/">Return home</Link>
+  </section></Frame>;
+}
+
 export function Room() {
   const { id = '' } = useParams();
   const [token] = useState(() => sessionStorage.getItem(key(id)) ?? '');
@@ -126,6 +136,7 @@ export function Room() {
   const [draft, setDraft] = useState<Draft>();
   const [saving, setSaving] = useState(false);
   const [zoomTo, setZoomTo] = useState<Annotation>();
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
   const [seen, setSeen] = useState(0);
   const [snapshot, setSnapshot] = useState<SharedLocation>();
@@ -171,7 +182,11 @@ export function Room() {
       <button className="end" disabled={busy} onClick={confirm}>{busy ? 'Working…' : action === 'end' ? 'End for everyone' : 'Leave now'}</button>
     </footer></dialog>;
 
-  if (status === 'ended') return <Notice title="Incident ended"><p>Live access has stopped for everyone.</p></Notice>;
+  const reviewKey = sessionStorage.getItem('review:' + id);
+  if (status === 'ended' || (!token && reviewKey)) return <Notice title="Incident ended"><p>Live access has stopped for everyone.</p>
+    {reviewKey && <><Link to={'/review/' + id + '#' + reviewKey}>Open read-only review</Link>
+      <p>Bookmark the review page to return later. Anyone with its link can see your history, including your private messages and files.</p></>}
+  </Notice>;
   if (status === 'denied' || !token) return <Notice title="Access required"><p>Open your invitation link to join this room.</p></Notice>;
   if (status === 'left' || ownerLeft) return <Notice title="You left the room">
     {owner && <><p>You can still end the incident from this tab.</p>{button('end')}{modal}</>}
@@ -246,7 +261,9 @@ export function Room() {
     <div className="room-heading">
       <div><div className="kicker" role="status">{offline ? 'Reconnecting · Last known details' : 'Active incident'} · {elapsed(room.incident.startedAt)}</div>
         <h1>{room.incident.name}</h1></div>
-      <footer><button className="primary" aria-expanded={chatOpen} onClick={() => toggleChat(!chatOpen)}>
+      <footer><button aria-expanded={historyOpen} onClick={() => setHistoryOpen(!historyOpen)}>
+        {historyOpen ? 'Hide timeline' : 'Timeline'}</button>
+      <button className="primary" aria-expanded={chatOpen} onClick={() => toggleChat(!chatOpen)}>
         {chatOpen ? 'Team & map' : 'Chat' + (unread ? ' (' + unread + ')' : '')}
       </button>{button('leave')}{owner && button('end')}</footer>
     </div>
@@ -255,6 +272,7 @@ export function Room() {
         <div>{urgent.text}</div>{alerts.length > 1 && <span>{alerts.length - 1} more pending</span>}</div>
       <Receipt key={urgent.sequence} message={urgent} selfId={room.selfId} offline={offline} send={sendChat}/>
     </section>}
+    {historyOpen && <Timeline id={id} token={token}/>}
     <div className="workspace">
       <FleetPanel fleet={fleet} catalog={catalog} owner={owner} selected={selected} offline={offline}
         now={now} assign={assign} select={d => {

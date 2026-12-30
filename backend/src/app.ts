@@ -32,7 +32,6 @@ export function createApp(opts: AppOptions) {
   const app = express();
   const httpServer = createServer(app);
   const incidents = new IncidentStore(opts.incidentDbPath ?? ':memory:');
-  httpServer.once('close', () => incidents.close());
   const retained = new RetainedStore();
   const sim = new SimClient(opts.simUrl);
   const startedAt = Date.now();
@@ -46,7 +45,9 @@ export function createApp(opts: AppOptions) {
     onDelivery: (msg, at) => live.deliver(msg, at),
     onCommand: async (cmd: Command): Promise<CommandAck> => {
       try {
-        return await sim.command(cmd);
+        const result = await sim.command(cmd);
+        if (result.ok) live.simulator(cmd.type, cmd.deviceId);
+        return result;
       } catch (e) {
         return { ok: false, error: (e as Error).message };
       }
@@ -59,6 +60,11 @@ export function createApp(opts: AppOptions) {
   });
 
   const live = attachIncidentRooms(hub.io, incidents, opts.orgId, () => faults?.socketRefused() ?? false);
+
+  httpServer.once('close', () => {
+    live.stop();
+    incidents.close();
+  });
 
   const video = new VideoController({
     apiUrl: opts.videoApiUrl,
@@ -107,7 +113,7 @@ export function createApp(opts: AppOptions) {
   });
 
   app.use('/api/incidents', incidentRouter(incidents, live));
-  app.use('/api/control', controlRouter(sim, video, faults));
+  app.use('/api/control', controlRouter(sim, video, faults, live.simulator));
 
   app.get('/dashboard', (_req, res) => res.sendFile(join(publicDir, 'dashboard.html')));
   app.use('/dashboard', express.static(publicDir));

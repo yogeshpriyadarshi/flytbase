@@ -25,7 +25,7 @@ function time(ms: number) {
   return new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
 
-function Attachment({ id, token, message }: Pick<ChatProps, 'id' | 'token'> & { message: ChatMessage }) {
+export function Attachment({ id, token, message, review = false }: Pick<ChatProps, 'id' | 'token'> & { message: Pick<ChatMessage, 'file' | 'sequence'>; review?: boolean }) {
   const [url, setUrl] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
@@ -42,7 +42,7 @@ function Attachment({ id, token, message }: Pick<ChatProps, 'id' | 'token'> & { 
     setError(false);
     controller.current = new AbortController();
     try {
-      const response = await fetch(config.apiUrl + '/api/incidents/' + id + '/messages/' + message.sequence + '/file', {
+      const response = await fetch(config.apiUrl + '/api/incidents/' + id + (review ? '/review' : '') + '/messages/' + message.sequence + '/file', {
         headers: { Authorization: 'Bearer ' + token }, signal: controller.current.signal,
       });
       if (!response.ok) throw new Error();

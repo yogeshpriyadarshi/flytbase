@@ -263,6 +263,15 @@ export interface IncidentRoom {
   selfId: string;
   participants: Participant[];
   invitation?: string;
+  reviewKey?: string;
+}
+
+export interface IncidentTimeline {
+  incident: Incident;
+  participants: Participant[];
+  events: IncidentEvent[];
+  cursor: number;
+  more: boolean;
 }
 
 export interface MapPoint {

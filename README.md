@@ -38,6 +38,30 @@ owner can edit or remove a mark. Use **Undo** to remove the last point or
 **Redraw** to replace the boundary. If someone else saves a newer revision,
 cancel your draft and edit the latest version.
 
+### Timeline and closed review
+
+Open **Timeline** in a live room for highlights. Choose **All events** for
+routine movements and battery updates. Search by name, text or event number.
+Select a row or drag the slider to reconstruct positions and map revisions.
+Attendance shows join and departure times. Times use the viewer’s local clock.
+Sequence numbers give the server order, even when timestamps match. An
+acknowledgement records an explicit response, not automatic proof of reading.
+
+After **End for everyone**, the owner can open **Open read-only review**.
+Bookmark that page before closing the tab. Its private link grants anyone who
+has it read access to the owner's history, including files. Protect it like a
+password. Guest invitations and live credentials cannot open the review.
+Messages between other participants, their attachments and acknowledgements
+remain private. Hidden events can leave gaps in sequence numbers.
+
+SQLite stores events while the backend is running, including when the room
+has no viewers. Drone changes include flight state, rounded battery, connection,
+video availability and movement sampled about every two seconds. Dashboard
+actions, simulator connections and delivered alerts are logged for affected
+rooms. The record excludes video footage, stream URLs and raw telemetry
+packets. Older incidents cannot recover events that were never recorded.
+Review keys are issued to owners who load the updated room before closure.
+
 ### Incident drones and freshness
 
 New incidents start with the four starter drones. Existing incidents without a

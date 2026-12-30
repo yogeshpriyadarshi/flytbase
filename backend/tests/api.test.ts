@@ -99,7 +99,7 @@ describe('live incident rooms', () => {
     const { body: { id } } = await request(app.app).post('/api/incidents')
       .set('Authorization', 'Bearer ' + token).send({ name: 'Site', ownerName: 'Alex' }).expect(201);
     const { body } = await request(app.app).get('/api/incidents/' + id).set('Authorization', 'Bearer ' + token);
-    return { token, id, invitation: body.invitation, ownerId: body.selfId };
+    return { token, id, reviewKey: body.reviewKey, invitation: body.invitation, ownerId: body.selfId };
   }
 
   function open(id: string, token: string) {
@@ -179,8 +179,42 @@ describe('live incident rooms', () => {
     expect(outsider.connected).toBe(true);
   });
 
+  it('isolates closed reviews, preserves public files and records simulator actions without a viewer', async () => {
+    const { id, token, invitation, reviewKey } = await create();
+    const url = '/api/incidents/' + id;
+    const owner = 'Bearer ' + token;
+    const reviewer = 'Bearer ' + reviewKey;
+    await request(app.app).get(url + '/review').set('Authorization', reviewer).expect(403);
+    await request(app.app).get(url + '/activity').set('Authorization', reviewer).expect(403);
+    await request(app.app).post('/api/control/fault').send({ kind: 'socket-delay', value: 10 }).expect(200);
+    await request(app.app).delete('/api/control/fault/socket-delay').expect(200);
+    const sent = await request(app.app).post(url + '/messages').set('Authorization', owner)
+      .send({ requestId: secret(), recipients: 'everyone', text: 'Report', emergency: false,
+        file: { name: 'note.txt', type: 'text/plain', base64: 'SGk=' } }).expect(200);
+    const late = 'Bearer ' + secret();
+    await request(app.app).post(url + '/join').set('Authorization', late).send({ name: 'Lee', invitation }).expect(201);
+    const page = await request(app.app).get(url + '/activity').set('Authorization', late).expect(200);
+    expect(page.body.events).toEqual(expect.arrayContaining([
+      expect.objectContaining({ data: expect.objectContaining({ type: 'drone.telemetry' }) }),
+      expect.objectContaining({ data: expect.objectContaining({ description: 'Fault cleared · socket-delay' }) }),
+      expect.objectContaining({ sequence: sent.body.sequence }),
+    ]));
+    await request(app.app).post(url + '/end').set('Authorization', owner).expect(204);
+    await request(app.app).get(url + '/activity').set('Authorization', late).expect(410);
+    for (const auth of [owner, late, 'Bearer ' + invitation, 'Bearer ' + (await create()).reviewKey]) {
+      await request(app.app).get(url + '/review').set('Authorization', auth).expect(403);
+    }
+    await request(app.app).post(url + '/messages').set('Authorization', reviewer).send({}).expect(403);
+    const review = await request(app.app).get(url + '/review?after=' + page.body.cursor).set('Authorization', reviewer).expect(200);
+    expect(review.body.events).toMatchObject([{ data: { type: 'incident.ended' } }]);
+    expect(review.body.participants[1].leftAt).toBe(review.body.incident.endedAt);
+    const file = await request(app.app).get(url + '/review/messages/' + sent.body.sequence + '/file')
+      .set('Authorization', reviewer).expect(200);
+    expect(file.body.toString()).toBe('Hi');
+  });
+
   it('limits private messages, acknowledgements, replay and attachments to the selected group', async () => {
-    const { id, token, invitation } = await create();
+    const { id, token, invitation, reviewKey } = await create();
     const url = '/api/incidents/' + id;
     const people = [];
     for (const name of ['Sender', 'Medic', 'Pilot']) {
@@ -217,10 +251,19 @@ describe('live incident rooms', () => {
     expect(await next<ChatMessage[]>(open(id, pilot.auth.slice(7)), 'chat:history')).toMatchObject([{ text }]);
     expect(await next<ChatMessage[]>(open(id, token), 'chat:history')).toEqual([]);
     expect(received).toHaveLength(0);
+    const activity = url + '/activity?after=' + sent.body.sequence;
+    const privatePage = await request(app.app).get(activity).set('Authorization', pilot.auth).expect(200);
+    expect(privatePage.text).toContain('chat.acknowledged');
+    const filtered = await request(app.app).get(activity).set('Authorization', 'Bearer ' + token).expect(200);
+    expect(filtered.text).not.toContain('chat.acknowledged');
     await request(app.app).post(url + '/leave').set('Authorization', medic.auth).expect(204);
     await request(app.app).get(path + '/file').set('Authorization', medic.auth).expect(403);
     await request(app.app).post(url + '/end').set('Authorization', 'Bearer ' + token).expect(204);
     await request(app.app).get(path + '/file').set('Authorization', pilot.auth).expect(410);
+    const review = await request(app.app).get(url + '/review').set('Authorization', 'Bearer ' + reviewKey).expect(200);
+    expect(review.text).not.toMatch(/Private field report|report.txt|chat.acknowledged/);
+    await request(app.app).get(url + '/review/messages/' + sent.body.sequence + '/file')
+      .set('Authorization', 'Bearer ' + reviewKey).expect(404);
   });
 
   it('shares marks only with the incident, including late join, reconnect and removal', async () => {
@@ -299,6 +342,11 @@ describe('live incident rooms', () => {
     const assigned = next<FleetSnapshot>(guest, 'fleet');
     expect(await owner.emitWithAck('assign', ['drone-2', 'drone-5'])).toBe(true);
     expect((await assigned).drones.map(d => d.id)).toEqual(['drone-2', 'drone-5']);
+    for (const device of ['drone-1', 'drone-2']) {
+      app.publish({ topic: topic('flytbase', device, 'alerts'), payload: { message: 'Low battery' } });
+    }
+    const alerts = app.incidents.history(id).filter(e => e.data.type === 'simulator.event' && e.data.description.includes('Low battery'));
+    expect(alerts.map(e => e.data)).toEqual([{ type: 'simulator.event', actorId: null, description: 'drone-2 · Alert · Low battery' }]);
     const position = { latitude: 18, longitude: 73, height: 25 };
     const now = Date.now();
     const latest = next<FleetSnapshot>(guest, 'fleet');

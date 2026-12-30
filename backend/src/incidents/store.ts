@@ -23,6 +23,9 @@ export class IncidentStore {
         if (version === 0 || version === 1) db.exec(accessSchema);
         if (version === 0 || version === 1 || version === 2) db.exec(chatSchema);
         else if (version !== 3) throw new Error('Unsupported incident database version');
+        db.exec(`CREATE TABLE IF NOT EXISTS incident_reviews (
+          incidentId TEXT PRIMARY KEY REFERENCES incidents(id), tokenHash TEXT NOT NULL
+        )`);
         db.exec(`CREATE INDEX IF NOT EXISTS participant_locations ON incident_events(incidentId, actorId, sequence)
           WHERE json_extract(data, '$.type') = 'participant.location'`);
       }).immediate();
@@ -102,12 +105,40 @@ export class IncidentStore {
     return { latitude, longitude, recordedAt: row.recordedAt };
   }
 
-  history(id: string, after = 0): IncidentEvent[] {
+  openIds() {
+    return this.db.prepare<[], { id: string }>('SELECT id FROM incidents WHERE endedAt IS NULL').all().map(r => r.id);
+  }
+
+  canReview(id: string, tokenHash: string) {
+    return !!this.db.prepare('SELECT 1 FROM incident_reviews WHERE incidentId = ? AND tokenHash = ?').get(id, tokenHash);
+  }
+
+  timeline(incident: Incident, actorId: string, after: number) {
+    const rows = this.history(incident.id, after, 500);
+    const visible = new Map<number, boolean>();
+    const events = rows.filter(({ sequence, data }) => {
+      if (data.type === 'chat.sent') {
+        const allowed = visibleTo(data.content, actorId);
+        visible.set(sequence, allowed);
+        return allowed;
+      }
+      if (data.type !== 'chat.acknowledged') return true;
+      // The original message can be on an earlier page.
+      const known = visible.get(data.messageSequence);
+      if (known !== undefined) return known;
+      const original = this.history(incident.id, data.messageSequence - 1, 1)[0]?.data;
+      return original?.type === 'chat.sent' && visibleTo(original.content, actorId);
+    });
+    return { incident, participants: this.participants(incident.id), events,
+      cursor: rows.at(-1)?.sequence ?? after, more: rows.length === 500 };
+  }
+
+  history(id: string, after = 0, limit = -1): IncidentEvent[] {
     type Row = Omit<IncidentEvent, 'data'> & { data: string };
-    return this.db.prepare<[string, number], Row>(`
+    return this.db.prepare<[string, number, number], Row>(`
       SELECT incidentId, sequence, recordedAt, data FROM incident_events
-      WHERE incidentId = ? AND sequence > ? ORDER BY sequence
-    `).all(id, after).map(row => ({ ...row, data: JSON.parse(row.data) }));
+      WHERE incidentId = ? AND sequence > ? ORDER BY sequence LIMIT ?
+    `).all(id, after, limit).map(row => ({ ...row, data: JSON.parse(row.data) }));
   }
 
   create(name: string, ownerName: string): Incident {
@@ -143,9 +174,10 @@ export class IncidentStore {
     }).immediate();
   }
 
-  end(id: string, actorId: string) {
+  end(id: string, actorId: string, reviewHash?: string) {
     return this.db.transaction(() => {
       if (this.active(id).ownerId !== actorId) throw new Error('Owner required');
+      if (reviewHash) this.db.prepare('INSERT INTO incident_reviews VALUES (?, ?)').run(id, reviewHash);
       const event = this.record(id, { type: 'incident.ended', actorId });
       this.db.prepare('UPDATE participants SET leftAt = ? WHERE incidentId = ? AND leftAt IS NULL')
         .run(event.recordedAt, id);

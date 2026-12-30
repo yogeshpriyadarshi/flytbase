@@ -1,8 +1,8 @@
-import { attachmentLimit, attachmentTypes, type ChatDraft, type ChatMessage } from '@cockpit/protocol';
+import { attachmentLimit, attachmentTypes, type ChatDraft, type ChatContent } from '@cockpit/protocol';
 
 export class ChatError extends Error {}
 
-export function visibleTo(message: ChatMessage, actorId: string) {
+export function visibleTo(message: ChatContent, actorId: string) {
   return message.public || message.senderId === actorId || message.recipients.includes(actorId);
 }
 

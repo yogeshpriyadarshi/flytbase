@@ -1,0 +1,22 @@
+.response .sheet.review {width:min(100%,1250px); padding:24px}
+.response .timeline {padding:20px; border-block:1px solid #dce3ee; font-size:14px; overflow-wrap:anywhere}
+.review .timeline {padding:0 0 20px; border-top:none}
+.timeline summary {cursor:pointer; color:#2054c4; margin:8px 0}
+.history-grid {display:grid; grid-template-columns:minmax(0,4fr) minmax(0,5fr); gap:20px}
+.history-tools {display:flex; align-items:center; justify-content:space-between; gap:10px; min-height:50px}
+.history-tools select,.response .history-tools input,.response .timeline button {font:inherit; margin:0; padding:8px; border:1px solid #ccd6e5; border-radius:7px; color:#234264; background:white}
+.history-tools select {max-width:45%}
+.history-list {height:460px; overflow:auto; scrollbar-gutter:stable}
+.response .history-list button {display:block; width:100%; text-align:left; white-space:pre-wrap; overflow-wrap:anywhere; border-color:transparent; border-bottom-color:#e5eaf1}
+.history-list time {display:block; color:#536781; font-size:12px}
+.response .history-list button[aria-pressed=true] {background:#edf4ff; border-color:#6793ff}
+.response .timeline input[type=range] {padding:0; margin:6px 0 14px; accent-color:#2159e6}
+.response .timeline .response-map,.timeline .no-map {position:relative; background:#172b45; color:white; height:330px; min-height:0}
+.history-caption {padding:10px; background:#f0f5fb; max-height:100px; overflow:auto; white-space:pre-wrap}
+@media(max-width:760px) {
+  .history-grid {grid-template-columns:minmax(0,1fr); gap:10px}
+  .history-list {height:240px}
+  .response .timeline .response-map {height:240px}
+  .response .timeline {padding:12px}
+}
+.timeline .map-tools {position:absolute; top:12px; right:12px; display:flex; gap:4px}
