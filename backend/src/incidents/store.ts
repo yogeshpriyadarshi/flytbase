@@ -19,6 +19,8 @@ export class IncidentStore {
         if (version === 0) db.exec(schema);
         if (version === 0 || version === 1) db.exec(accessSchema);
         else if (version !== 2) throw new Error('Unsupported incident database version');
+        db.exec(`CREATE INDEX IF NOT EXISTS participant_locations ON incident_events(incidentId, actorId, sequence)
+          WHERE json_extract(data, '$.type') = 'participant.location'`);
       }).immediate();
     } catch (error) {
       db.close();
@@ -68,6 +70,16 @@ export class IncidentStore {
     return this.db.prepare<[string], Participant>(
       'SELECT * FROM participants WHERE incidentId = ? ORDER BY joinedAt, rowid'
     ).all(id);
+  }
+
+  lastLocation(incidentId: string, actorId: string) {
+    const row = this.db.prepare<[string, string], { data: string; recordedAt: number }>(`
+      SELECT data, recordedAt FROM incident_events WHERE incidentId = ? AND actorId = ?
+      AND json_extract(data, '$.type') = 'participant.location' ORDER BY sequence DESC LIMIT 1
+    `).get(incidentId, actorId);
+    if (!row) return;
+    const { latitude, longitude } = JSON.parse(row.data);
+    return { latitude, longitude, recordedAt: row.recordedAt };
   }
 
   history(id: string, after = 0): IncidentEvent[] {

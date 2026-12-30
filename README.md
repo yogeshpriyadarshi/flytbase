@@ -16,8 +16,19 @@ Local pages
 
 To try a second participant, paste the invitation into a private browser window on
 the same machine. Keep the owner tab open until you end the incident. Refreshing
-preserves access within a tab. Closing the tab can lose owner access. Membership
-refreshes every second and tracks explicit departures only. The original simulator,
+preserves access within a tab. Closing the tab can lose owner access.
+
+The incident room uses Socket.IO for presence and position updates. Choose
+**Move my pin**, then select a point on the map. Check the second window for
+the new coordinates and click them to center the map. All participant locations
+are simulated near the default site. No device GPS is requested. Each room
+shows the same designated simulator drone (Drone 1).
+
+Disconnect one window to see its last known location in the other. Reconnect
+to restore the roster and pins. Choosing **Leave room** removes the pin and
+marks the member as having left. Closing the incident revokes all live sessions.
+
+The original simulator,
 control API and cockpit are local development tools with unrestricted access.
 Keep this stack local.
 

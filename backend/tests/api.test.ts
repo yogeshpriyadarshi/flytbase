@@ -1,4 +1,6 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { randomBytes } from 'node:crypto';
+import type { LocatedParticipant, RoomDrone } from '@cockpit/protocol';
+import { afterEach, afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import { io as ioc, type Socket } from 'socket.io-client';
 import { createApp } from '../src/app';
@@ -86,5 +88,108 @@ describe('socket', () => {
     sim.close();
     client.close();
     late.close();
+  });
+});
+
+describe('live incident rooms', () => {
+  const sockets: Socket[] = [];
+  const secret = () => randomBytes(32).toString('hex');
+  async function create() {
+    const token = secret();
+    const { body: { id } } = await request(app.app).post('/api/incidents')
+      .set('Authorization', 'Bearer ' + token).send({ name: 'Site', ownerName: 'Alex' }).expect(201);
+    const { body } = await request(app.app).get('/api/incidents/' + id).set('Authorization', 'Bearer ' + token);
+    return { token, id, invitation: body.invitation, ownerId: body.selfId };
+  }
+
+  function open(id: string, token: string) {
+    const socket = ioc(baseUrl + '/incidents', {
+      transports: ['websocket'], forceNew: true, reconnection: false, auth: { id, token },
+    });
+    sockets.push(socket);
+    return socket;
+  }
+
+  function next<T = LocatedParticipant[]>(socket: Socket, event = 'roster') {
+    return new Promise<T>(resolve => socket.once(event, resolve));
+  }
+
+  afterEach(() => {
+    for (const socket of sockets.splice(0)) socket.close();
+  });
+
+  it('synchronizes movement, preserves the last position and restores the roster on reconnect', async () => {
+    const { token, id, invitation, ownerId } = await create();
+    const owner = open(id, token);
+    expect(await next(owner)).toMatchObject([{ id: ownerId, online: true }]);
+    const guestToken = secret();
+    const joined = next(owner);
+    await request(app.app).post('/api/incidents/' + id + '/join').set('Authorization', 'Bearer ' + guestToken)
+      .send({ name: 'Sam', invitation }).expect(201);
+    expect((await joined)[1].online).toBe(false);
+    const connected = next(owner);
+    const guest = open(id, guestToken);
+    const roster = await next(guest);
+    expect(await connected).toEqual(roster);
+    expect(roster[1].online).toBe(true);
+    const before = app.incidents.history(id).length;
+    expect(await guest.emitWithAck('move', { latitude: 999, longitude: 0 })).toBe(false);
+    expect(app.incidents.history(id)).toHaveLength(before);
+    const position = { latitude: 18.56, longitude: 73.69 };
+    const moved = next(owner);
+    expect(await guest.emitWithAck('move', { ...position, actorId: ownerId })).toBe(true);
+    const result = await moved;
+    expect(result[1].location).toMatchObject(position);
+    expect(result[0].location).toEqual(roster[0].location);
+    const offline = next(owner);
+    guest.close();
+    expect((await offline)[1]).toMatchObject({ online: false, location: position });
+    const again = open(id, guestToken);
+    expect((await next(again))[1]).toMatchObject({ online: true, location: position });
+    expect(app.incidents.participants(id)).toHaveLength(2);
+    const left = next<string>(again, 'revoked');
+    await request(app.app).post('/api/incidents/' + id + '/leave').set('Authorization', 'Bearer ' + guestToken).expect(204);
+    expect(await left).toBe('left');
+    await expect(connect({ id, token: guestToken }, '/incidents')).rejects.toThrow('left');
+  });
+
+  it('rejects cross-room credentials, sends no other roster and revokes all tabs at closure', async () => {
+    const a = await create();
+    const b = await create();
+    await expect(connect({ id: b.id, token: a.token }, '/incidents')).rejects.toThrow('denied');
+    await expect(connect({ id: a.id, token: a.invitation }, '/incidents')).rejects.toThrow('denied');
+    const outsider = open(b.id, b.token);
+    await next(outsider);
+    const foreign: unknown[] = [];
+    outsider.on('roster', list => foreign.push(list));
+    const first = open(a.id, a.token);
+    await next(first);
+    const second = open(a.id, a.token);
+    await next(second);
+    first.close();
+    const seen = next(second);
+    await second.emitWithAck('move', { latitude: 0, longitude: 0 });
+    expect((await seen)[0].online).toBe(true);
+    expect(app.incidents.history(a.id).filter(e => e.data.type === 'participant.connected')).toHaveLength(1);
+    const closed = next<string>(second, 'revoked');
+    await request(app.app).post('/api/incidents/' + a.id + '/end').set('Authorization', 'Bearer ' + a.token).expect(204);
+    expect(await closed).toBe('ended');
+    await expect(connect({ id: a.id, token: a.token }, '/incidents')).rejects.toThrow('ended');
+    expect(foreign).toHaveLength(0);
+    expect(outsider.connected).toBe(true);
+  });
+
+  it('passes only the designated drone position, ignoring older simulator messages', async () => {
+    const { id, token } = await create();
+    const client = open(id, token);
+    await next(client);
+    const latest = next<RoomDrone>(client, 'drone');
+    const position = { latitude: 18, longitude: 73, height: 25 };
+    app.publish({ topic: DEVICES_TOPIC, payload: [{ id: 'drone-1', type: 'drone' }] });
+    for (const [device, timestamp] of [['drone-2', 100], ['drone-1', 99], ['drone-1', 98]] as const) {
+      app.publish({ topic: topic('flytbase', device, 'global_position'), payload: { timestamp, position } });
+    }
+    expect(await latest).toEqual({ ...position, timestamp: 99 });
+    expect(await next<RoomDrone>(open(id, token), 'drone')).toEqual({ ...position, timestamp: 99 });
   });
 });

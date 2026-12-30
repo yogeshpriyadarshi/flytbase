@@ -59,3 +59,33 @@
   .response button {padding:12px}
   .response .invite div,.response footer {gap:8px}
 }
+
+.response .sheet.live-room {width:100%; max-width:1500px; padding:0}
+.response:has(.live-room) main {padding:20px 3vw; align-items:start}
+.live-room .room-heading,.live-room .map-bar {display:flex; gap:14px; align-items:center; justify-content:space-between; flex-wrap:wrap}
+.live-room .room-heading {padding:20px 26px; border-bottom:1px solid #dce3ee}
+.live-room .room-heading h1 {margin:4px 0 0; font-size:26px}
+.live-room .workspace {display:grid; grid-template-columns:minmax(0,1fr) 350px}
+.live-room .map-area {display:flex; flex-direction:column; min-width:0; background:#f8fafc}
+.live-room .map-bar {padding:12px 18px; font-size:14px}
+.live-room .map-area [role=alert] {padding:0 18px}
+.live-room .map-bar button,.live-room .map-tools button {padding:9px 14px; font-size:14px}
+.live-room .response-map,.live-room .no-map {position:relative; flex:1; min-height:52vh; background:#172b45; color:#fff}
+.live-room .no-map {display:grid; place-items:center; padding:24px}
+.response-map.picking canvas {cursor:crosshair}
+.live-room .map-tools {position:absolute; top:14px; right:14px; display:flex; gap:4px}
+.live-room .drone-row {border:0; border-radius:0; white-space:normal; font-size:14px}
+.live-room aside {padding:22px; border-left:1px solid #dce3ee; max-height:74vh; overflow:auto}
+.live-room aside .invite,.live-room aside .invite label,.live-room aside h2:first-child {margin-top:0}
+.live-room .person {flex:1; overflow-wrap:anywhere}
+.live-room .person .online {color:#047652}
+.live-room .locate {padding:5px 0; font-weight:500; border:none; color:#2159ca; white-space:normal; text-align:left}
+.live-room .invite button {padding:12px}
+@media(max-width:880px) {
+  .live-room .workspace {grid-template-columns:100%}
+  .live-room .response-map,.live-room .no-map {min-height:340px}
+  .live-room aside {max-height:none; border-left:none; border-top:1px solid #dce3ee}
+  .live-room .room-heading {padding:16px}
+  .live-room .map-bar {padding:10px; gap:6px}
+  .live-room .map-bar button {padding:9px}
+}

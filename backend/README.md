@@ -96,3 +96,22 @@ fragment and then in the join body. Do not log either credential.
 
 The router resolves the actor from the session. Unknown credentials return 403.
 Closed incidents return 410 to recognized sessions and valid invitation holders.
+
+## Live incident rooms
+
+Connect to the Socket.IO namespace `/incidents` with `auth: {id, token}` using
+the incident ID and the raw session secret. The server binds the actor and room.
+It counts multiple sockets for one member as one presence. The first connection
+and last disconnection are recorded in SQLite. Explicit departure and closure
+have their own lifecycle events.
+
+| Event | Direction | Payload |
+|---|---|---|
+| roster | Server to room | Full membership snapshot including online status and last simulated position |
+| move | Client to server | Latitude and longitude in degrees, acknowledged after persistence |
+| drone | Server to incident clients | Simulator Drone 1 coordinates, height and source timestamp, or null when unavailable |
+| revoked | Server to affected sockets | left or ended |
+
+A reconnect receives a fresh roster. Delayed drone samples older than the most
+recent delivery are ignored. Positions and lifecycle events survive restarts.
+Presence is tracked by the in-process Socket.IO adapter for a single backend.

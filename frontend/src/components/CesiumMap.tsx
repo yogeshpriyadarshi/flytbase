@@ -84,7 +84,7 @@ function groundHeight(viewer: Cesium.Viewer, cache: Map<string, number>, key: st
 }
 
 /** Viewer options mirrored from the monorepo's cesium-map-service defaults. */
-function viewerOptions(): Cesium.Viewer.ConstructorOptions {
+export function viewerOptions(): Cesium.Viewer.ConstructorOptions {
   return {
     animation: false,
     timeline: false,
@@ -117,7 +117,7 @@ function viewerOptions(): Cesium.Viewer.ConstructorOptions {
   };
 }
 
-function tuneScene(viewer: Cesium.Viewer): void {
+export function tuneScene(viewer: Cesium.Viewer): void {
   const { scene } = viewer;
   scene.terrainProvider = new Cesium.EllipsoidTerrainProvider();
   scene.globe.tileCacheSize = 1000;
@@ -315,7 +315,7 @@ function syncEntities(
 }
 
 /** Orbit the camera around the point at the centre of the screen to a top-down (2D) or oblique (3D) pitch. */
-function setView(viewer: Cesium.Viewer, view: MapView): void {
+export function setView(viewer: Cesium.Viewer, view: MapView): void {
   const { scene, camera } = viewer;
   const canvas = scene.canvas;
   const centre = new Cesium.Cartesian2(canvas.clientWidth / 2, canvas.clientHeight / 2);

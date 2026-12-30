@@ -1,8 +1,12 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { lazy, Suspense, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
-import type { IncidentRoom } from '@cockpit/protocol';
+import type { ResponseMarker } from '../components/ResponseMap';
+import type { MapPoint } from '@cockpit/protocol';
 import { AccessError, newSecret, requestRoom } from '../api/incidents';
+import { useLiveRoom } from './useLiveRoom';
 import './incidents.css';
+
+const ResponseMap = lazy(() => import('../components/ResponseMap').then(m => ({ default: m.ResponseMap })));
 
 const key = (id: string) => 'incident:' + id;
 const message = (e: unknown) => e instanceof AccessError ? e.message : 'Unable to reach the server. Check your connection and try again.';
@@ -108,40 +112,15 @@ function elapsed(start: number) {
 export function Room() {
   const { id = '' } = useParams();
   const [token] = useState(() => sessionStorage.getItem(key(id)) ?? '');
-  const [room, setRoom] = useState<IncidentRoom>();
-  const [status, setStatus] = useState<'open' | 'left' | 'ended' | 'denied'>('open');
-  const [offline, setOffline] = useState(false);
   const [error, setError] = useState('');
   const [action, setAction] = useState<'leave' | 'end'>();
   const [busy, setBusy] = useState(false);
   const [ownerLeft, setOwnerLeft] = useState(() => sessionStorage.getItem(key(id) + ':left') === 'yes');
+  const { room, members, status, setStatus, offline, now, drone, move } = useLiveRoom(id, token, ownerLeft);
+  const [moving, setMoving] = useState(false);
+  const [focus, setFocus] = useState<MapPoint>();
   const owner = !!room?.invitation || ownerLeft;
   const dialog = useRef<HTMLDialogElement>(null);
-
-  useEffect(() => {
-    if (status !== 'open' || ownerLeft || !token) return;
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout>;
-    async function refresh() {
-      try {
-        const data = await requestRoom<IncidentRoom>('/' + id, token);
-        if (cancelled) return;
-        setRoom(data);
-        setOffline(false);
-      } catch (e) {
-        if (cancelled) return;
-        if (e instanceof AccessError && [410, 403].includes(e.status)) {
-          sessionStorage.removeItem(key(id));
-          setStatus(e.status === 410 ? 'ended' : 'denied');
-          return;
-        }
-        setOffline(true);
-      }
-      timer = setTimeout(refresh, 1000);
-    }
-    void refresh();
-    return () => { cancelled = true; clearTimeout(timer); };
-  }, [id, token, status, ownerLeft]);
 
   async function confirm() {
     if (!action || busy) return;
@@ -157,7 +136,6 @@ export function Room() {
         sessionStorage.removeItem(key(id) + ':left');
       }
       setStatus(action === 'end' ? 'ended' : 'left');
-      setRoom(undefined);
     } catch (e) {
       if (e instanceof AccessError && e.status === 410) setStatus('ended');
       else setError(message(e));
@@ -186,19 +164,65 @@ export function Room() {
     {error && <p role="alert">{error}</p>}
   </Notice>;
   if (!room) return <Notice title={offline ? 'Reconnecting…' : 'Opening room…'} />;
-  const current = room.participants.filter(p => p.leftAt === null);
-  return <Frame><section className="sheet room">
-    <div className="kicker">{offline ? 'Reconnecting · Last known details' : 'Active incident'} · {elapsed(room.incident.startedAt)}</div>
-    <h1>{room.incident.name}</h1>
-    {room.invitation && <Invitation url={location.origin + '/join/' + id + '#' + room.invitation}/>}
-    <h2>Participants · {current.length} in room</h2>
-    <ul>{room.participants.map(p => <li key={p.id}>
-      <span className="avatar">{p.name.slice(0,1).toUpperCase()}</span>
-      <strong>{p.name}{p.id === room.selfId && ' (you)'}</strong>
-      {p.id === room.incident.ownerId && <span>Owner</span>}
-      {p.leftAt !== null && <span>Left</span>}
-    </li>)}</ul>
-    {error && <p role="alert">{error}</p>}
-    <footer>{button('leave')}{owner && button('end')}</footer>{modal}
+  const current = members.filter(p => p.leftAt === null);
+  const droneOld = offline || !drone || now - drone.timestamp > 5000;
+  const markers: ResponseMarker[] = current.flatMap(p => {
+    if (!p.location) return [];
+    const old = offline || !p.online;
+    return [{ ...p.location, id: p.id, label: p.name.slice(0, 22) + (old ? ' · Last known' : ''),
+      color: old ? '#79889b' : p.id === room.selfId ? '#245df4' : '#009877' }];
+  });
+  if (drone) markers.push({ id: 'drone-1', ...drone,
+    label: droneOld ? 'Drone 1 · Last known' : 'Drone 1', color: droneOld ? '#79889b' : '#eb7322' });
+  async function place(point: MapPoint) {
+    setMoving(false);
+    setError('');
+    if (!await move(point)) setError('Position update unconfirmed. Check your connection and try again.');
+  }
+  const coords = (point: MapPoint) => point.latitude.toFixed(5) + ', ' + point.longitude.toFixed(5);
+
+  return <Frame><section className="sheet room live-room">
+    <div className="room-heading">
+      <div><div className="kicker" role="status">{offline ? 'Reconnecting · Last known details' : 'Active incident'} · {elapsed(room.incident.startedAt)}</div>
+        <h1>{room.incident.name}</h1></div>
+      <footer>{button('leave')}{owner && button('end')}</footer>
+    </div>
+    <div className="workspace">
+      <div className="map-area">
+        <div className="map-bar"><strong>{moving && !offline ? 'Select your position on the map' : 'Simulated positions'}</strong>
+          <button className="primary" disabled={offline} aria-pressed={moving} onClick={() => setMoving(!moving)}>
+            {moving ? 'Cancel move' : 'Move my pin'}
+          </button></div>
+        {error && <p role="alert">{error}</p>}
+        <Suspense fallback={<div className="no-map">Loading map…</div>}>
+          <ResponseMap markers={markers} focus={focus} moving={moving && !offline} onMove={place}/>
+        </Suspense>
+        <button className="drone-row" disabled={!drone} onClick={() => drone && setFocus({ ...drone })}>
+          Drone 1 · {!drone ? 'Unavailable' : (droneOld ? 'Last known · ' : '') + coords(drone) + ' · ' + Math.round(drone.height) + ' m'}
+        </button>
+      </div>
+      <aside>
+        {room.invitation && <Invitation url={location.origin + '/join/' + id + '#' + room.invitation}/>}
+        <h2>Participants · {current.length} in room</h2>
+        <ul>{members.map(p => {
+          const left = p.leftAt !== null;
+          const live = !offline && p.online && !left;
+          const location = p.location;
+          return <li key={p.id}>
+            <span className="avatar">{p.name.slice(0,1).toUpperCase()}</span>
+            <div className="person"><strong>{p.name}{p.id === room.selfId && ' (you)'}</strong>
+              <div className={live ? 'online' : ''}>
+                {left ? 'Left' : offline ? 'Connection unknown' : live ? 'Online' : 'Disconnected'}
+                {p.id === room.incident.ownerId && ' · Owner'}
+              </div>
+              {!left && location && <button className="locate" onClick={() => setFocus({ ...location })}
+                aria-label={'Locate ' + p.name + ' on map'}>
+                {!live && 'Last known · '}{coords(location)} ↗
+              </button>}
+            </div>
+          </li>;
+        })}</ul>
+      </aside>
+    </div>{modal}
   </section></Frame>;
 }

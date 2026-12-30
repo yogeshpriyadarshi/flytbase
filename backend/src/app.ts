@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import cors from 'cors';
 import express from 'express';
 import type { Command, CommandAck } from '@cockpit/protocol';
+import { attachIncidentRooms } from './incidents/live.js';
 import { incidentRouter } from './incidents/router.js';
 import { IncidentStore } from './incidents/store.js';
 import { controlRouter } from './control/router.js';
@@ -42,6 +43,7 @@ export function createApp(opts: AppOptions) {
     simSharedSecret: opts.simSharedSecret,
     corsOrigin: opts.corsOrigin,
     retained,
+    onDelivery: msg => live.deliver(msg),
     onCommand: async (cmd: Command): Promise<CommandAck> => {
       try {
         return await sim.command(cmd);
@@ -55,6 +57,8 @@ export function createApp(opts: AppOptions) {
     faults: () => faults,
   });
 
+  const live = attachIncidentRooms(hub.io, incidents, opts.orgId, () => faults?.socketRefused() ?? false);
+
   const video = new VideoController({
     apiUrl: opts.videoApiUrl,
     rtspInternal: opts.videoRtspInternal,
@@ -65,7 +69,10 @@ export function createApp(opts: AppOptions) {
   });
 
   faults = new FaultController({
-    kickClients: hub.kickClients,
+    kickClients: () => {
+      hub.kickClients();
+      live.kick();
+    },
     kickSimulator: hub.kickSimulator,
     video,
     droneIds: async () => (await sim.devices()).filter((d) => d.type === 'drone').map((d) => d.id),
@@ -96,7 +103,7 @@ export function createApp(opts: AppOptions) {
     }
   });
 
-  app.use('/api/incidents', incidentRouter(incidents));
+  app.use('/api/incidents', incidentRouter(incidents, live));
   app.use('/api/control', controlRouter(sim, video, faults));
 
   app.get('/dashboard', (_req, res) => res.sendFile(join(publicDir, 'dashboard.html')));

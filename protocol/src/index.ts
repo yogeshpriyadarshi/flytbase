@@ -259,3 +259,20 @@ export interface IncidentRoom {
   participants: Participant[];
   invitation?: string;
 }
+
+export interface MapPoint {
+  latitude: number;
+  longitude: number;
+}
+
+export interface LocatedParticipant extends Participant {
+  online: boolean;
+  location?: MapPoint & { recordedAt: number };
+}
+
+export interface RoomDrone extends MapPoint {
+  timestamp: number;
+  height: number;
+}
+
+export const SIM_SITE: MapPoint = { latitude: 18.5613, longitude: 73.6944 };
