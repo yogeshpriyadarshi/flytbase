@@ -1,0 +1,85 @@
+import { createHash, createHmac } from 'node:crypto';
+import { Router, type Request, type Response } from 'express';
+import type { Incident, IncidentRoom, Participant } from '@cockpit/protocol';
+import type { IncidentStore } from './store.js';
+
+const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+const invite = (token: string) => createHmac('sha256', token).update('incident-invite-v1').digest('hex');
+const bearer = (req: Request) => /^Bearer ([a-f0-9]{64})$/.exec(req.get('authorization') ?? '')?.[1];
+const name = (value: unknown, max: number) =>
+  typeof value === 'string' && value.trim().length <= max ? value.trim() : '';
+const denied = (res: Response) => res.status(403).json({ error: 'This link or session is invalid.' });
+const ended = (res: Response) => res.status(410).json({ error: 'This incident has ended.' });
+
+export function incidentRouter(store: IncidentStore) {
+  const router = Router();
+  router.use((_req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    next();
+  });
+
+  // A fresh browser-generated 256-bit secret doubles as a retry key. Never accept actor IDs from the body.
+  router.post('/', (req, res) => {
+    const token = bearer(req);
+    if (!token) return denied(res);
+    const title = name(req.body?.name, 120);
+    const owner = name(req.body?.ownerName, 60);
+    if (!title || !owner) return res.status(400).json({ error: 'Enter an incident name and your name.' });
+    const existing = store.session(hash(token));
+    if (existing) {
+      const incident = store.get(existing.incidentId)!;
+      if (incident.ownerId !== existing.id || existing.leftAt !== null) return denied(res);
+      return res.json({ id: incident.id });
+    }
+    const incident = store.startSession(title, owner, hash(token), hash(invite(token)));
+    return res.status(201).json({ id: incident.id });
+  });
+
+  router.post('/:id/join', (req, res) => {
+    const { id } = req.params;
+    const token = bearer(req);
+    const invitation = req.body?.invitation;
+    if (!token || typeof invitation !== 'string' || !store.invited(id, hash(invitation))) return denied(res);
+    if (store.get(id)?.endedAt !== null) return ended(res);
+    const guest = name(req.body?.name, 60);
+    if (!guest) return res.status(400).json({ error: 'Enter your name.' });
+    const existing = store.session(hash(token));
+    if (existing) {
+      if (existing.incidentId !== id || existing.leftAt !== null) return denied(res);
+      return res.json({ id });
+    }
+    store.joinSession(id, guest, hash(token));
+    return res.status(201).json({ id });
+  });
+
+  function authorized(action: (res: Response, incident: Incident, member: Participant, token: string) => void,
+    allowDepartedOwner = false) {
+    return (req: Request, res: Response) => {
+      const token = bearer(req);
+      const member = token && store.session(hash(token));
+      if (!token || !member || member.incidentId !== req.params.id) return denied(res);
+      const incident = store.get(member.incidentId)!;
+      if (incident.endedAt !== null) return ended(res);
+      if (member.leftAt !== null && !(allowDepartedOwner && incident.ownerId === member.id)) return denied(res);
+      action(res, incident, member, token);
+    };
+  }
+
+  router.get('/:id', authorized((res, incident, member, token) => {
+    const room: IncidentRoom = {
+      incident, selfId: member.id, participants: store.participants(incident.id),
+      invitation: incident.ownerId === member.id ? invite(token) : undefined,
+    };
+    res.json(room);
+  }));
+  router.post('/:id/leave', authorized((res, incident, member) => {
+    store.leave(incident.id, member.id);
+    res.sendStatus(204);
+  }));
+  router.post('/:id/end', authorized((res, incident, member) => {
+    if (incident.ownerId !== member.id) return denied(res);
+    store.end(incident.id, member.id);
+    res.sendStatus(204);
+  }, true));
+  return router;
+}

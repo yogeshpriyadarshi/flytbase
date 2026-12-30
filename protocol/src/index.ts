@@ -252,3 +252,10 @@ export interface IncidentEvent {
   recordedAt: number;
   data: IncidentEventData;
 }
+
+export interface IncidentRoom {
+  incident: Incident;
+  selfId: string;
+  participants: Participant[];
+  invitation?: string;
+}

@@ -77,3 +77,22 @@ Use `history(id, lastSequence)` to read subsequent events in order. Sequence num
 one for each incident, even if multiple events share a millisecond timestamp. Activity
 recording requires an explicit `append` call after associating the source with an incident.
 The global simulator feed is not automatically copied into incidents.
+
+## Incident REST API
+
+Send a fresh 32-byte random secret encoded as 64 lowercase hexadecimal characters
+in the Authorization Bearer header for each new membership. Reuse the same secret
+on retry and for subsequent requests. The server stores a hash and derives the
+invitation separately from the owner secret. The UI sends the invitation in a URL
+fragment and then in the join body. Do not log either credential.
+
+| Method | Path | Body or result |
+|---|---|---|
+| POST | /api/incidents | Send name and ownerName to receive id |
+| POST | /api/incidents/:id/join | Send name and invitation to receive id |
+| GET | /api/incidents/:id | Incident, participants, selfId and owner-only invitation |
+| POST | /api/incidents/:id/leave | Revoke live membership |
+| POST | /api/incidents/:id/end | Owner only. Close and revoke all live access |
+
+The router resolves the actor from the session. Unknown credentials return 403.
+Closed incidents return 410 to recognized sessions and valid invitation holders.

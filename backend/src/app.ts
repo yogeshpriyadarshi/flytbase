@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import cors from 'cors';
 import express from 'express';
 import type { Command, CommandAck } from '@cockpit/protocol';
+import { incidentRouter } from './incidents/router.js';
 import { IncidentStore } from './incidents/store.js';
 import { controlRouter } from './control/router.js';
 import { FaultController } from './control/faults.js';
@@ -95,6 +96,7 @@ export function createApp(opts: AppOptions) {
     }
   });
 
+  app.use('/api/incidents', incidentRouter(incidents));
   app.use('/api/control', controlRouter(sim, video, faults));
 
   app.get('/dashboard', (_req, res) => res.sendFile(join(publicDir, 'dashboard.html')));

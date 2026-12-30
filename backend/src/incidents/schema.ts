@@ -47,3 +47,18 @@ export const schema = `
 
   PRAGMA user_version = 1;
 `;
+
+export const accessSchema = `
+  CREATE TABLE incident_sessions (
+    tokenHash TEXT PRIMARY KEY NOT NULL,
+    incidentId TEXT NOT NULL,
+    participantId TEXT NOT NULL,
+    UNIQUE(incidentId, participantId),
+    FOREIGN KEY(incidentId, participantId) REFERENCES participants(incidentId, id)
+  );
+  CREATE TABLE incident_invites (
+    incidentId TEXT PRIMARY KEY REFERENCES incidents(id),
+    tokenHash TEXT NOT NULL
+  );
+  PRAGMA user_version = 2;
+`;

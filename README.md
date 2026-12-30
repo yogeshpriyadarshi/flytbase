@@ -6,12 +6,20 @@ produces all of the data. You build your feature on top of it.
 
 Everything runs in Docker. You do not need Node, npm or any account or API key.
 
-Two pages:
+Local pages
 
 | URL | Page | Use it for |
 |---|---|---|
-| http://localhost:4010 | **Cockpit** | The app you extend. Map, telemetry, video. |
+| http://localhost:4010 | **Incident Response** | Create a room and copy its invitation link. |
+| http://localhost:4010/cockpit | **Cockpit** | The app you extend. Map, telemetry, video. |
 | http://localhost:4000/dashboard | **Control panel** | Add drones, take off, land, video on/off. Faults are tucked away at the bottom. |
+
+To try a second participant, paste the invitation into a private browser window on
+the same machine. Keep the owner tab open until you end the incident. Refreshing
+preserves access within a tab. Closing the tab can lose owner access. Membership
+refreshes every second and tracks explicit departures only. The original simulator,
+control API and cockpit are local development tools with unrestricted access.
+Keep this stack local.
 
 This page gets you running and through your first change. The control API,
 fault injection and socket protocol are in [docs/reference.md](docs/reference.md).

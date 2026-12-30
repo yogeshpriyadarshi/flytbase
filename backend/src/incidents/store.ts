@@ -3,7 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import Database from 'better-sqlite3';
 import type { Incident, IncidentActivity, IncidentEvent, IncidentEventData, Participant } from '@cockpit/protocol';
-import { schema } from './schema.js';
+import { accessSchema, schema } from './schema.js';
 
 export class IncidentStore {
   private readonly db: Database.Database;
@@ -17,12 +17,43 @@ export class IncidentStore {
       db.transaction(() => {
         const version = db.pragma('user_version', { simple: true });
         if (version === 0) db.exec(schema);
-        else if (version !== 1) throw new Error('Unsupported incident database version');
+        if (version === 0 || version === 1) db.exec(accessSchema);
+        else if (version !== 2) throw new Error('Unsupported incident database version');
       }).immediate();
     } catch (error) {
       db.close();
       throw error;
     }
+  }
+
+  session(tokenHash: string) {
+    return this.db.prepare<[string], Participant>(`
+      SELECT p.* FROM incident_sessions s JOIN participants p
+      ON p.incidentId = s.incidentId AND p.id = s.participantId WHERE s.tokenHash = ?
+    `).get(tokenHash);
+  }
+
+  invited(id: string, tokenHash: string) {
+    return !!this.db.prepare('SELECT 1 FROM incident_invites WHERE incidentId = ? AND tokenHash = ?')
+      .get(id, tokenHash);
+  }
+
+  // Bind credentials and membership in the same transaction, including the audit events.
+  startSession(name: string, owner: string, tokenHash: string, inviteHash: string) {
+    return this.db.transaction(() => {
+      const incident = this.create(name, owner);
+      this.db.prepare('INSERT INTO incident_sessions VALUES (?, ?, ?)').run(tokenHash, incident.id, incident.ownerId);
+      this.db.prepare('INSERT INTO incident_invites VALUES (?, ?)').run(incident.id, inviteHash);
+      return incident;
+    }).immediate();
+  }
+
+  joinSession(id: string, name: string, tokenHash: string) {
+    return this.db.transaction(() => {
+      const member = this.join(id, name);
+      this.db.prepare('INSERT INTO incident_sessions VALUES (?, ?, ?)').run(tokenHash, id, member.id);
+      return member;
+    }).immediate();
   }
 
   close() {
