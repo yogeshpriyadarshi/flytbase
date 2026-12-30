@@ -13,7 +13,7 @@ const denied = (res: Response) => res.status(403).json({ error: 'This link or se
 const ended = (res: Response) => res.status(410).json({ error: 'This incident has ended.' });
 
 export function incidentRouter(store: IncidentStore, live?: {
-  drone(): RoomDrone | null;
+  drone(id: string, deviceId?: string): RoomDrone | null;
   publishMessage(id: string, message: ChatMessage): void;
   refresh(id: string): void;
   revoke(id: string, memberId?: string): void;
@@ -91,7 +91,7 @@ export function incidentRouter(store: IncidentStore, live?: {
   }
 
   router.post('/:id/messages', authorized((res, incident, member, _token, req) => {
-    publish(res, incident.id, () => store.sendMessage(incident.id, member.id, req.body, live?.drone() ?? null));
+    publish(res, incident.id, () => store.sendMessage(incident.id, member.id, req.body, live?.drone(incident.id, req.body?.context?.deviceId) ?? null));
   }));
   router.post('/:id/messages/:sequence/ack', authorized((res, incident, member, _token, req) => {
     publish(res, incident.id, () => store.acknowledge(incident.id, member.id, Number(req.params.sequence)));

@@ -1,6 +1,7 @@
 import type { Server } from 'socket.io';
-import { DEVICES_TOPIC, SIM_SITE, topic } from '@cockpit/protocol';
-import type { ChatMessage, AnnotationChange, AnnotationResult, DeviceInfo, GlobalPositionPayload, LocatedParticipant, MapPoint, PublishMessage, RoomDrone } from '@cockpit/protocol';
+import { SIM_SITE } from '@cockpit/protocol';
+import type { ChatMessage, AnnotationChange, AnnotationResult, LocatedParticipant, MapPoint, PublishMessage } from '@cockpit/protocol';
+import { Fleet } from './fleet.js';
 import { hash } from './router.js';
 import type { IncidentStore } from './store.js';
 
@@ -14,9 +15,13 @@ export function attachIncidentRooms(io: Server, store: IncidentStore, org: strin
   const room = (id: string) => 'incident:' + id;
   const person = (id: string) => 'member:' + id;
   const online = (id: string) => ns.adapter.rooms.has(person(id));
-  const droneTopic = topic(org, 'drone-1', 'global_position');
-  let available = false;
-  let drone: RoomDrone | null = null;
+  const fleet = new Fleet(org);
+  const assignments = new Map<string, string[]>();
+  let flushTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function broadcast() {
+    for (const [id, ids] of assignments) ns.to(room(id)).emit('fleet', fleet.snapshot(ids));
+  }
 
   function refresh(id: string) {
     if (!ns.adapter.rooms.has(room(id))) return;
@@ -55,7 +60,29 @@ export function attachIncidentRooms(io: Server, store: IncidentStore, org: strin
     }
     socket.emit('chat:history', store.messages(id, actorId));
     socket.emit('annotations', store.annotations(id));
-    socket.emit('drone', drone);
+    const assigned = assignments.get(id) ?? store.droneIds(id);
+    assignments.set(id, assigned);
+    const owner = store.get(id)?.ownerId === actorId;
+    if (owner) {
+      socket.join('owners');
+      socket.emit('catalog', fleet.catalog());
+    }
+    socket.emit('fleet', fleet.snapshot(assigned));
+    socket.on('assign', (ids: string[], reply?: (ok: boolean) => void) => {
+      if (typeof reply !== 'function') return;
+      const allowed = new Set([...(assignments.get(id) ?? []), ...fleet.catalog().map(d => d.id)]);
+      if (!owner || !Array.isArray(ids) || !ids.length || ids.length > allowed.size
+        || new Set(ids).size !== ids.length || !ids.every(key => allowed.has(key))) return reply(false);
+      store.assignDrones(id, actorId, ids);
+      assignments.set(id, ids);
+      ns.to(room(id)).emit('fleet', fleet.snapshot(ids));
+      reply(true);
+    });
+    // A simulated pin stays at the chosen coordinates until moved. Confirm the
+    // reporting client is still present without writing duplicate location events.
+    socket.on('presence', () => {
+      ns.to(room(id)).volatile.emit('presence', { actorId, at: Date.now() });
+    });
     refresh(id);
 
     socket.on('annotate', (change: AnnotationChange, ack?: (result: AnnotationResult) => void) => {
@@ -80,6 +107,7 @@ export function attachIncidentRooms(io: Server, store: IncidentStore, org: strin
     });
 
     socket.on('disconnect', () => {
+      if (!ns.adapter.rooms.has(room(id))) assignments.delete(id);
       if (online(actorId) || store.get(id)?.endedAt !== null) return;
       if (store.participants(id).some(p => p.id === actorId && p.leftAt === null)) {
         store.append(id, { type: 'participant.disconnected', actorId });
@@ -90,7 +118,15 @@ export function attachIncidentRooms(io: Server, store: IncidentStore, org: strin
 
   return {
     refresh,
-    drone: () => drone,
+    drone(id: string, deviceId = 'drone-1') {
+      if (!(assignments.get(id) ?? store.droneIds(id)).includes(deviceId)) return null;
+      const d = fleet.device(deviceId);
+      return d.connected && d.position ? { ...d.position, name: d.name } : null;
+    },
+    simStatus(connected: boolean) {
+      fleet.connected = connected;
+      broadcast();
+    },
     publishMessage(id: string, message: ChatMessage) {
       const targets = message.public ? room(id) : [message.senderId, ...message.recipients].map(person);
       ns.to(targets).emit('chat:message', message);
@@ -102,21 +138,16 @@ export function attachIncidentRooms(io: Server, store: IncidentStore, org: strin
       ns.in(target).disconnectSockets(true);
       if (memberId) refresh(id);
     },
-    // All demo incidents share just the designated simulator drone. Never relay arbitrary topics.
-    deliver(msg: PublishMessage) {
-      if (msg.topic === DEVICES_TOPIC && Array.isArray(msg.payload)) {
-        available = msg.payload.some((d: DeviceInfo) => d.id === 'drone-1' && d.type === 'drone');
-        if (!available) {
-          drone = null;
-          ns.emit('drone', null);
-        }
-      }
-      if (msg.topic !== droneTopic || !available) return;
-      const data = msg.payload as GlobalPositionPayload;
-      if (!valid(data?.position) || !Number.isFinite(data.timestamp) || (drone && drone.timestamp >= data.timestamp)) return;
-      const { latitude, longitude, height } = data.position;
-      drone = { latitude, longitude, height, timestamp: data.timestamp };
-      ns.volatile.emit('drone', drone);
+    deliver(msg: PublishMessage, at: number) {
+      const changed = fleet.ingest(msg, at);
+      if (!changed) return;
+      if (changed === 'catalog') ns.to('owners').emit('catalog', fleet.catalog());
+      if (changed !== 'reading') return broadcast();
+      // Combine each simulator tick into one delivery per room.
+      if (!flushTimer) flushTimer = setTimeout(() => {
+        flushTimer = undefined;
+        broadcast();
+      }, 60);
     },
   };
 }

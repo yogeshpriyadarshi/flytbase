@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { io, type Socket } from 'socket.io-client';
-import type { ChatMessage, ChatDraft, Annotation, AnnotationChange, AnnotationResult, IncidentRoom, LocatedParticipant, MapPoint, RoomDrone } from '@cockpit/protocol';
+import type { ChatMessage, ChatDraft, Annotation, AnnotationChange, AnnotationResult, IncidentRoom, LocatedParticipant, MapPoint, DeviceInfo, FleetSnapshot } from '@cockpit/protocol';
 import { config } from '../config';
 import { AccessError, requestRoom } from '../api/incidents';
 
@@ -19,7 +19,9 @@ export function useLiveRoom(id: string, token: string, ownerLeft: boolean) {
   }
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const [members, setMembers] = useState<LocatedParticipant[]>([]);
-  const [drone, setDrone] = useState<RoomDrone | null>(null);
+  const [fleet, setFleet] = useState<FleetSnapshot>({ drones: [], simulatorConnected: false });
+  const [catalog, setCatalog] = useState<Pick<DeviceInfo, 'id' | 'name'>[]>([]);
+  const [presence, setPresence] = useState<Record<string, number>>({});
   const [offline, setOffline] = useState(true);
   const [now, setNow] = useState(Date.now);
   const connection = useRef<Socket>();
@@ -57,7 +59,14 @@ export function useLiveRoom(id: string, token: string, ownerLeft: boolean) {
     });
     socket.on('chat:history', setMessages);
     socket.on('chat:message', merge);
-    socket.on('drone', setDrone);
+    socket.on('fleet', setFleet);
+    socket.on('catalog', setCatalog);
+    const pulse = () => { if (socket.connected) socket.volatile.emit('presence'); };
+    socket.on('connect', pulse);
+    const heartbeat = setInterval(pulse, 1000);
+    socket.on('presence', ({ actorId, at }: { actorId: string; at: number }) => {
+      setPresence(previous => ({ ...previous, [actorId]: at }));
+    });
     socket.on('annotations', setAnnotations);
     socket.on('revoked', revoke);
     socket.on('disconnect', () => {
@@ -87,12 +96,23 @@ export function useLiveRoom(id: string, token: string, ownerLeft: boolean) {
     return () => {
       cancelled = true;
       clearInterval(clock);
+      clearInterval(heartbeat);
       clearTimeout(retry);
       connection.current = undefined;
       socket.removeAllListeners();
       socket.disconnect();
     };
   }, [id, token, status, ownerLeft]);
+
+  async function assign(ids: string[]) {
+    const socket = connection.current;
+    if (offline || !socket?.connected) return false;
+    try {
+      return await socket.timeout(5000).emitWithAck('assign', ids) === true;
+    } catch {
+      return false;
+    }
+  }
 
   async function move(position: MapPoint) {
     const socket = connection.current;
@@ -119,5 +139,5 @@ export function useLiveRoom(id: string, token: string, ownerLeft: boolean) {
     merge(await requestRoom<ChatMessage>(path, token, ack ? {} : input));
   }
 
-  return { room, messages, sendChat, annotations, annotate, members, status, setStatus, drone, offline, now, move };
+  return { room, messages, sendChat, annotations, annotate, members, status, setStatus, fleet, catalog, assign, presence, offline, now, move };
 }

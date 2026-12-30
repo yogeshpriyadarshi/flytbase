@@ -70,6 +70,22 @@ export class IncidentStore {
     return this.db.prepare<[string], Incident>('SELECT * FROM incidents WHERE id = ?').get(id);
   }
 
+  droneIds(id: string): string[] {
+    const row = this.db.prepare<[string], { data: string }>(`
+      SELECT data FROM incident_events WHERE incidentId = ?
+      AND json_extract(data, '$.type') IN ('incident.started', 'fleet.assigned')
+      ORDER BY sequence DESC LIMIT 1
+    `).get(id);
+    return row ? JSON.parse(row.data).droneIds ?? ['drone-1'] : [];
+  }
+
+  assignDrones(id: string, actorId: string, droneIds: string[]) {
+    this.db.transaction(() => {
+      if (this.active(id).ownerId !== actorId) throw new Error('Owner required');
+      this.record(id, { type: 'fleet.assigned', actorId, droneIds });
+    }).immediate();
+  }
+
   participants(id: string): Participant[] {
     return this.db.prepare<[string], Participant>(
       'SELECT * FROM participants WHERE incidentId = ? ORDER BY joinedAt, rowid'
@@ -101,7 +117,8 @@ export class IncidentStore {
       };
       this.db.prepare('INSERT INTO incidents VALUES (@id, @name, @ownerId, @startedAt, @endedAt)').run(incident);
       this.addMember(incident.id, incident.ownerId, ownerName, incident.startedAt);
-      this.record(incident.id, { type: 'incident.started', actorId: incident.ownerId, name: incident.name }, incident.startedAt);
+      this.record(incident.id, { type: 'incident.started', actorId: incident.ownerId, name: incident.name,
+        droneIds: ['drone-1', 'drone-2', 'drone-3', 'drone-4'] }, incident.startedAt);
       this.record(incident.id, { type: 'participant.joined', actorId: incident.ownerId, name: ownerName.trim() }, incident.startedAt);
       return incident;
     }).immediate();
@@ -173,7 +190,7 @@ export class IncidentStore {
       const point = this.lastLocation(id, actorId);
       if (point) return { ...point, label: 'Shared position' };
     } else if (ref?.kind === 'drone' && drone && Date.now() - drone.timestamp <= 5000) {
-      return { label: 'Drone 1', latitude: drone.latitude, longitude: drone.longitude, recordedAt: drone.timestamp };
+      return { label: drone.name ?? 'Drone 1', latitude: drone.latitude, longitude: drone.longitude, recordedAt: drone.timestamp };
     } else if (ref?.kind === 'annotation') {
       const mark = this.annotations(id).find(a => a.id === ref.id && a.version === ref.version);
       if (mark) return { ...mark.points[0], label: mark.label, annotation: mark, recordedAt: mark.updatedAt };

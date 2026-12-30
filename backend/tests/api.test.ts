@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import type { ChatMessage, Annotation, LocatedParticipant, RoomDrone } from '@cockpit/protocol';
+import type { ChatMessage, Annotation, LocatedParticipant, FleetSnapshot } from '@cockpit/protocol';
 import { afterEach, afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import { io as ioc, type Socket } from 'socket.io-client';
@@ -253,17 +253,67 @@ describe('live incident rooms', () => {
     expect(app.incidents.annotations(b.id)).toEqual([]);
   });
 
-  it('passes only the designated drone position, ignoring older simulator messages', async () => {
+  it('retains the last battery sample through dropped telemetry and marks simulator loss independently', async () => {
     const { id, token } = await create();
-    const client = open(id, token);
-    await next(client);
-    const latest = next<RoomDrone>(client, 'drone');
-    const position = { latitude: 18, longitude: 73, height: 25 };
+    const sim = await connect({ secret: SIM_SECRET }, '/sim');
+    sockets.push(sim);
     app.publish({ topic: DEVICES_TOPIC, payload: [{ id: 'drone-1', type: 'drone' }] });
-    for (const [device, timestamp] of [['drone-2', 100], ['drone-1', 99], ['drone-1', 98]] as const) {
+    const owner = open(id, token);
+    await next(owner);
+    const payloadTopic = topic('flytbase', 'drone-1', 'battery');
+    try {
+      const sample = next<FleetSnapshot>(owner, 'fleet');
+      app.publish({ topic: payloadTopic, payload: { percent: 70 } });
+      const battery = (await sample).drones[0].samples.battery;
+      expect(battery.value).toEqual({ percent: 70 });
+      await app.faults.apply({ kind: 'socket-drop', value: 100 });
+      app.publish({ topic: payloadTopic, payload: { percent: 60 } });
+      const lost = next<FleetSnapshot>(owner, 'fleet');
+      sim.close();
+      const snapshot = await lost;
+      expect(snapshot.simulatorConnected).toBe(false);
+      expect(snapshot.drones[0].samples.battery).toEqual(battery);
+      expect(owner.connected).toBe(true);
+    } finally {
+      await app.faults.clear('socket-drop');
+    }
+  });
+
+  it('scopes the fleet, rejects guest assignment and preserves the selection across reconnects', async () => {
+    const { id, token, invitation } = await create();
+    const url = '/api/incidents/' + id;
+    const sim = await connect({ secret: SIM_SECRET }, '/sim');
+    sockets.push(sim);
+    const guestToken = secret();
+    await request(app.app).post(url + '/join').set('Authorization', 'Bearer ' + guestToken)
+      .send({ name: 'Sam', invitation }).expect(201);
+    const inventory = ['drone-1', 'drone-2', 'drone-5'].map(id => ({ id, name: id, type: 'drone' }));
+    app.publish({ topic: DEVICES_TOPIC, payload: inventory });
+    const owner = open(id, token);
+    expect(await next(owner, 'catalog')).toEqual(inventory.map(({ id, name }) => ({ id, name })));
+    const guest = open(id, guestToken);
+    const initial = await next<FleetSnapshot>(guest, 'fleet');
+    expect(initial.drones.map(d => d.id)).toEqual(['drone-1', 'drone-2', 'drone-3', 'drone-4']);
+    expect(await guest.emitWithAck('assign', ['drone-5'])).toBe(false);
+    expect(await owner.emitWithAck('assign', ['unknown'])).toBe(false);
+    const assigned = next<FleetSnapshot>(guest, 'fleet');
+    expect(await owner.emitWithAck('assign', ['drone-2', 'drone-5'])).toBe(true);
+    expect((await assigned).drones.map(d => d.id)).toEqual(['drone-2', 'drone-5']);
+    const position = { latitude: 18, longitude: 73, height: 25 };
+    const now = Date.now();
+    const latest = next<FleetSnapshot>(guest, 'fleet');
+    for (const [device, timestamp] of [['drone-1', now], ['drone-2', now], ['drone-2', now - 1]] as const) {
       app.publish({ topic: topic('flytbase', device, 'global_position'), payload: { timestamp, position } });
     }
-    expect(await latest).toEqual({ ...position, timestamp: 99 });
-    expect(await next<RoomDrone>(open(id, token), 'drone')).toEqual({ ...position, timestamp: 99 });
+    expect((await latest).drones[0].position).toEqual({ ...position, timestamp: now });
+    const send = (deviceId: string) => request(app.app).post(url + '/messages').set('Authorization', 'Bearer ' + guestToken)
+      .send({ requestId: secret(), text: 'Here', recipients: 'everyone', emergency: false, context: { kind: 'drone', deviceId } });
+    await send('drone-1').expect(400);
+    expect((await send('drone-2').expect(200)).body.location.label).toBe('drone-2');
+    owner.close();
+    guest.close();
+    const restored = await next<FleetSnapshot>(open(id, token), 'fleet');
+    expect(restored.drones.map(d => d.id)).toEqual(['drone-2', 'drone-5']);
+    expect(restored.drones[0].position?.timestamp).toBe(now);
   });
 });

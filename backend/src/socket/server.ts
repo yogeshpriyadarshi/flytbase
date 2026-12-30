@@ -10,7 +10,7 @@ export interface SocketDeps {
   corsOrigin: string[];
   retained: RetainedStore;
   onCommand: (cmd: Command) => Promise<CommandAck>;
-  onDelivery?: (msg: PublishMessage) => void;
+  onDelivery?: (msg: PublishMessage, receivedAt: number) => void;
   onSimStatus: (connected: boolean) => void;
   /** Set after construction so the controller can kick sockets through the hub. */
   faults?: () => FaultController | undefined;
@@ -30,12 +30,13 @@ export function attachSocket(httpServer: HttpServer, deps: SocketDeps): SocketHu
   const faults = () => deps.faults?.();
 
   const publish = (msg: PublishMessage) => {
+    const receivedAt = Date.now();
     const f = faults();
     if (f?.shouldDrop(msg.topic)) return;
     if (!msg.topic.endsWith('/alerts')) deps.retained.set(msg.topic, msg.payload);
     const emit = () => {
       io.of('/').to(msg.topic).emit(msg.topic, msg.payload);
-      deps.onDelivery?.(msg);
+      deps.onDelivery?.(msg, receivedAt);
     };
     const delay = f?.delayFor() ?? 0;
     if (delay > 0) setTimeout(emit, delay);

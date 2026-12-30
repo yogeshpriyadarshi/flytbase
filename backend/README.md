@@ -109,10 +109,18 @@ have their own lifecycle events.
 |---|---|---|
 | roster | Server to room | Full membership snapshot including online status and last simulated position |
 | move | Client to server | Latitude and longitude in degrees, acknowledged after persistence |
-| drone | Server to incident clients | Simulator Drone 1 coordinates, height and source timestamp, or null when unavailable |
+| fleet | Server to room | Assigned simulator drones with position, per-topic samples, connectivity and camera URLs |
+| catalog | Server to owners | Available simulator drone IDs and names |
+| assign | Owner to server | Nonempty array of drone IDs, acknowledged after recording |
+| presence | Client to server to room | One-second confirmation of the simulated participant position source |
 | revoked | Server to affected sockets | left or ended |
 
-A reconnect receives a fresh roster. Delayed drone samples older than the most
+New incident start events include initial drone IDs. Later fleet assignments are
+recorded as ordered events. A reconnect receives the current assignment,
+telemetry snapshot and roster. Each sample uses its source timestamp when
+available, otherwise its backend receipt time before fault injection. Deliveries
+are batched for 60 ms. The current telemetry cache is in memory.
+ Delayed drone samples older than the most
 recent delivery are ignored. Positions and lifecycle events survive restarts.
 Presence is tracked by the in-process Socket.IO adapter for a single backend.
 

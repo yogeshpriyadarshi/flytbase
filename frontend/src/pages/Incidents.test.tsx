@@ -9,6 +9,7 @@ const feed = vi.hoisted(() => {
   const handlers = new Map<string, (value?: unknown) => void>();
   return {
     active: false,
+    volatile: { emit: vi.fn() },
     connected: true,
     on: (event: string, handler: (value?: unknown) => void) => handlers.set(event, handler),
     send: (event: string, value?: unknown) => handlers.get(event)?.(value),

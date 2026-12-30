@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   attachmentLimit, attachmentTypes, type Annotation, type ChatContext, type ChatDraft,
-  type ChatFile, type ChatMessage, type LocatedParticipant, type SharedLocation,
+  type IncidentDrone, type ChatFile, type ChatMessage, type LocatedParticipant, type SharedLocation,
 } from '@cockpit/protocol';
 import { AccessError, newSecret } from '../api/incidents';
 import { config } from '../config';
 import './chat.css';
 
 interface ChatProps {
+  drones: IncidentDrone[];
   id: string;
   token: string;
   selfId: string;
@@ -91,7 +92,7 @@ function encode(file: File): Promise<string> {
   });
 }
 
-export function Chat({ id, token, members, selfId, annotations, messages, offline, send, locate, open }: ChatProps) {
+export function Chat({ id, drones, token, members, selfId, annotations, messages, offline, send, locate, open }: ChatProps) {
   const [text, setText] = useState('');
   const [audience, setAudience] = useState<'everyone' | 'selected' | 'emergency'>('everyone');
   const [selected, setSelected] = useState<string[]>([]);
@@ -120,7 +121,8 @@ export function Chat({ id, token, members, selfId, annotations, messages, offlin
   const targeted = audience === 'selected';
   const missing = selected.filter(person => !candidates.some(p => p.id === person));
   const mark = annotations.find(a => a.id + '/' + a.version === context);
-  const invalidContext = !!context && !['location', 'drone'].includes(context) && !mark;
+  const drone = drones.find(d => 'drone:' + d.id === context);
+  const invalidContext = !!context && context !== 'location' && !mark && !drone;
 
   useEffect(() => {
     const el = history.current;
@@ -152,7 +154,8 @@ export function Chat({ id, token, members, selfId, annotations, messages, offlin
     setBusy(true);
     setError('');
     const ref: ChatContext | undefined = mark ? { kind: 'annotation', id: mark.id, version: mark.version }
-      : context === 'location' || context === 'drone' ? { kind: context } : undefined;
+      : drone ? { kind: 'drone', deviceId: drone.id }
+      : context === 'location' ? { kind: context } : undefined;
     try {
       await send({
         requestId, text, recipients: targeted ? selected : 'everyone', emergency, context: ref,
@@ -221,7 +224,7 @@ export function Chat({ id, token, members, selfId, annotations, messages, offlin
         <select aria-label="Link location" value={context} onChange={e => { changed(); setContext(e.target.value); }}>
           <option value="">No location linked</option>
           <option value="location">My simulated position</option>
-          <option value="drone">Drone 1 position</option>
+          {drones.map(d => <option key={d.id} disabled={!d.connected || !d.position} value={'drone:' + d.id}>{d.name} position</option>)}
           {invalidContext && <option value={context}>Mark changed · choose again</option>}
           {annotations.map(a => <option key={a.id} value={a.id + '/' + a.version}>{a.label} · v{a.version}</option>)}
         </select>

@@ -21,8 +21,7 @@ preserves access within a tab. Closing the tab can lose owner access.
 The incident room uses Socket.IO for presence and position updates. Choose
 **Move my pin**, then select a point on the map. Check the second window for
 the new coordinates and click them to center the map. All participant locations
-are simulated near the default site. No device GPS is requested. Each room
-shows the same designated simulator drone (Drone 1).
+are simulated near the default site. No device GPS is requested.
 
 Disconnect one window to see its last known location in the other. Reconnect
 to restore the roster and pins. Choosing **Leave room** removes the pin and
@@ -39,6 +38,39 @@ owner can edit or remove a mark. Use **Undo** to remove the last point or
 **Redraw** to replace the boundary. If someone else saves a newer revision,
 cancel your draft and edit the latest version.
 
+### Incident drones and freshness
+
+New incidents start with the four starter drones. Existing incidents without a
+recorded selection keep Drone 1. The owner can use **Manage** in the drone panel
+to choose which simulator drones belong to the incident. Start video for a
+newly added drone from the control panel if needed. Simulator controls and
+MediaMTX playback URLs are local development resources without access checks.
+Only use the starter stack on a trusted local machine.
+
+Select a drone to center the map and open that camera. Only one WebRTC feed
+plays per incident tab. Expand telemetry topics for all reported fields,
+including new and nested values. Battery warnings start at 20%, with a critical
+warning at 5%. A warning based on an old sample includes that sample's status.
+
+| State | Meaning in the incident room |
+|---|---|
+| Live | Updated within two seconds |
+| Delayed | More than two and at most five seconds old, or video below five frames per second |
+| Stale | More than five seconds old, retaining the last reading |
+| Disconnected | The viewer or the relevant source lost its connection |
+| Unavailable | No reading yet, device removed, field missing or camera disabled |
+
+The simulator and browser use the local machine's clock. Known disconnections
+override age for existing readings. Simulated pins stay at the selected point
+and use a one-second client presence signal to confirm their reporting source.
+Video status uses browser frame presentation callbacks or frame count progress.
+A static scene with newly delivered frames can still be live. Disconnecting
+telemetry does not imply that the independent camera stream has stopped.
+
+For a manual check, use the dashboard to drop 100% of telemetry for eight
+seconds. Readings should turn delayed, then stale, and recover with new data.
+Freeze a camera separately to test the video indicator.
+
 ### Chat and acknowledgement
 
 Open **Chat** in an incident. The default audience is everyone. Choose
@@ -48,7 +80,7 @@ People who join later can read the public conversation.
 
 Use **Photo** for camera capture on supported devices or **File** for a JPEG,
 PNG, WebP, PDF or plain text file up to 5 MiB. Link your simulated position,
-Drone 1 or a shared map mark to save its position with the message. Select the
+an assigned drone or a shared map mark to save its position with the message. Select the
 location in chat to display that snapshot in pink. Clear it to return to the
 current view.
 

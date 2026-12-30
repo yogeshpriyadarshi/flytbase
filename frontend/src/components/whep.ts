@@ -19,10 +19,11 @@ function waitForIceGathering(pc: RTCPeerConnection, timeoutMs = 3000): Promise<v
   });
 }
 
-async function openSession(url: string, video: HTMLVideoElement, onPlaying: () => void): Promise<RTCPeerConnection> {
-  const pc = new RTCPeerConnection({ iceServers: [] });
+async function openSession(pc: RTCPeerConnection, url: string, video: HTMLVideoElement,
+  signal: AbortSignal, onPlaying: () => void): Promise<void> {
   pc.addTransceiver('video', { direction: 'recvonly' });
   pc.ontrack = (e) => {
+    if (signal.aborted) return;
     video.srcObject = e.streams[0] ?? new MediaStream([e.track]);
     void video.play().catch(() => undefined);
     onPlaying();
@@ -32,6 +33,7 @@ async function openSession(url: string, video: HTMLVideoElement, onPlaying: () =
   await waitForIceGathering(pc);
   const res = await fetch(url, {
     method: 'POST',
+    signal,
     headers: { 'content-type': 'application/sdp' },
     body: pc.localDescription?.sdp ?? offer.sdp,
   });
@@ -40,7 +42,6 @@ async function openSession(url: string, video: HTMLVideoElement, onPlaying: () =
     throw new Error(`WHEP ${res.status}`);
   }
   await pc.setRemoteDescription({ type: 'answer', sdp: await res.text() });
-  return pc;
 }
 
 /**
@@ -52,6 +53,7 @@ async function openSession(url: string, video: HTMLVideoElement, onPlaying: () =
 export function playWhep(url: string, video: HTMLVideoElement, onState: (s: WhepState) => void): () => void {
   let pc: RTCPeerConnection | null = null;
   let cancelled = false;
+  let pending: AbortController | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let stallTimer: ReturnType<typeof setInterval> | null = null;
   let lastTime = -1;
@@ -61,7 +63,12 @@ export function playWhep(url: string, video: HTMLVideoElement, onState: (s: Whep
   const closePc = () => {
     if (stallTimer) clearInterval(stallTimer);
     stallTimer = null;
-    pc?.close();
+    pending?.abort();
+    if (pc) {
+      pc.ontrack = null;
+      pc.onconnectionstatechange = null;
+      pc.close();
+    }
     pc = null;
   };
 
@@ -76,6 +83,7 @@ export function playWhep(url: string, video: HTMLVideoElement, onState: (s: Whep
   };
 
   const watchStall = () => {
+    if (stallTimer) clearInterval(stallTimer);
     lastTime = -1;
     lastProgress = Date.now();
     stallTimer = setInterval(() => {
@@ -92,21 +100,21 @@ export function playWhep(url: string, video: HTMLVideoElement, onState: (s: Whep
     if (cancelled) return;
     onState(first ? 'connecting' : 'reconnecting');
     first = false;
+    const attempt = pending = new AbortController();
+    const timeout = setTimeout(() => attempt.abort(), 10000);
     try {
-      const next = await openSession(url, video, () => {
+      const next = pc = new RTCPeerConnection({ iceServers: [] });
+      next.onconnectionstatechange = () => {
+        if (pc === next && ['failed', 'disconnected', 'closed'].includes(next.connectionState)) scheduleRetry();
+      };
+      await openSession(next, url, video, attempt.signal, () => {
         onState('playing');
         watchStall();
       });
-      if (cancelled) {
-        next.close();
-        return;
-      }
-      pc = next;
-      pc.onconnectionstatechange = () => {
-        if (pc && ['failed', 'disconnected', 'closed'].includes(pc.connectionState)) scheduleRetry();
-      };
     } catch {
-      scheduleRetry();
+      if (pending === attempt) scheduleRetry();
+    } finally {
+      clearTimeout(timeout);
     }
   };
 

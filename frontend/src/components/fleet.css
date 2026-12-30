@@ -1,0 +1,44 @@
+.live-room .workspace:has(.fleet) {grid-template-columns:clamp(285px,23vw,355px) minmax(0,1fr) 330px}
+.live-room .fleet {min-width:0; border-right:1px solid #dce3ee; max-height:78vh; overflow:auto; font-size:13px; overflow-wrap:anywhere}
+.fleet-heading,.flight-stat,.sample-groups dl div,.feed-status,.sample-state {display:flex; align-items:center; justify-content:space-between; gap:6px}
+.fleet-heading {padding:12px 15px; font-size:15px}
+.live-room .fleet button {padding:7px 10px; white-space:normal; font-size:13px}
+.fleet-list {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; padding:0 12px 12px}
+.live-room .fleet-list button {display:flex; flex-direction:column; align-items:flex-start; gap:3px; text-align:left}
+.fleet-list button[aria-pressed=true] {border-color:#225bda; background:#ebf2ff; box-shadow:inset 0 0 0 1px #225bda}
+.fleet-list span,.sample-state time {font-weight:400; font-size:11px; color:#50647f}
+.live-room [data-fresh] {font-size:11px; background:#e8ecf1; color:#45576e; font-weight:600; padding:2px 6px; border-radius:5px}
+.live-room [data-fresh="Live"] {color:#006744; background:#d6faeb}
+.live-room [data-fresh="Delayed"] {color:#775100; background:#fff1b7}
+.live-room [data-fresh="Stale"] {color:#913600; background:#ffdfc2}
+.live-room [data-fresh="Disconnected"],.battery-warning,.source-note {color:#9e1835; background:#ffe5ed}
+.battery-warning,.source-note {padding:8px 14px; margin-bottom:8px; font-weight:600}
+.incident-video {background:#0e2035; aspect-ratio:16/9; color:white; position:relative}
+.incident-video video {display:block; position:absolute; width:100%; height:100%; object-fit:contain}
+.feed-status {position:absolute; top:0; left:0; right:0; padding:8px 10px; background:linear-gradient(#09182dd9,transparent)}
+.feed-note {position:absolute; inset:0; display:grid; place-items:center; background:#07142555; font-weight:600}
+.flight-data,.sample-groups,.assignment {padding:10px 14px}
+.flight-stat {margin:6px 0; text-transform:capitalize}
+.live-room .fleet .drone-locate {border:0; color:#164eb2; padding:4px 0}
+.last-alert {background:#f3f6fb; margin-top:8px; padding:8px; border-radius:6px}
+.live-room .sample-groups h2 {margin:0 0 8px}
+.sample-groups details {border-top:1px solid #dce3ee; padding:10px 0}
+.sample-groups summary {cursor:pointer; text-transform:capitalize; font-weight:500}
+.sample-state {display:inline-flex; flex-wrap:wrap}
+.sample-groups summary .sample-state {float:right}
+.sample-groups dl {margin:8px 0 0; clear:both; color:#4f627b}
+.sample-groups dl div {padding:4px 0}
+.sample-groups dd {margin:0; text-align:right; color:#14274a; font-variant-numeric:tabular-nums}
+.live-room .assignment label {display:flex; align-items:center; gap:8px; margin:0 0 8px}
+.live-room .assignment input {width:18px; height:18px; margin:0}
+@media(max-width:1120px) {
+  .live-room .workspace:has(.fleet) {grid-template-columns:290px minmax(0,1fr)}
+  .live-room .workspace:has(.fleet) aside {grid-column:1/-1; max-height:none; border-top:1px solid #dce3ee}
+}
+@media(max-width:780px) {
+  .live-room .workspace:has(.fleet) {grid-template-columns:minmax(0,1fr)}
+  .live-room .fleet {grid-row:2; max-height:none; border-right:0}
+  .live-room .fleet-list {display:flex; overflow-x:auto}
+  .live-room .fleet-list button {min-width:126px}
+  .live-room .fleet button {min-height:42px}
+}

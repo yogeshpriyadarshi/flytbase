@@ -246,7 +246,9 @@ export type IncidentEventData =
   | { type: 'chat.sent'; actorId: string; content: ChatContent }
   | { type: 'chat.acknowledged'; actorId: string; messageSequence: number }
   | { type: 'annotation.created' | 'annotation.updated' | 'annotation.deleted'; actorId: string; annotation: Annotation }
-  | { type: 'incident.started' | 'participant.joined'; actorId: string; name: string }
+  | { type: 'incident.started'; actorId: string; name: string; droneIds?: string[] }
+  | { type: 'fleet.assigned'; actorId: string; droneIds: string[] }
+  | { type: 'participant.joined'; actorId: string; name: string }
   | { type: 'incident.ended' | 'participant.left'; actorId: string };
 
 export interface IncidentEvent {
@@ -274,6 +276,7 @@ export interface LocatedParticipant extends Participant {
 }
 
 export interface RoomDrone extends MapPoint {
+  name?: string;
   timestamp: number;
   height: number;
 }
@@ -315,7 +318,7 @@ export interface ChatFile {
   type: typeof attachmentTypes[number];
 }
 
-export type ChatContext = { kind: 'location' } | { kind: 'drone' }
+export type ChatContext = { kind: 'location' } | { kind: 'drone'; deviceId?: string }
   | { kind: 'annotation'; id: string; version: number };
 
 export interface ChatDraft {
@@ -347,4 +350,28 @@ export interface ChatMessage extends ChatContent {
   sequence: number;
   sentAt: number;
   acknowledgements: { actorId: string; recordedAt: number }[];
+}
+
+export type Freshness = 'Live' | 'Delayed' | 'Stale' | 'Disconnected' | 'Unavailable';
+export const liveWindowMs = 2000;
+export const staleAfterMs = 5000;
+
+export interface TelemetrySample {
+  at: number;
+  value: unknown;
+}
+
+export interface IncidentDrone {
+  id: string;
+  name: string;
+  available: boolean;
+  connected: boolean;
+  position?: RoomDrone;
+  videoUrl: string | null;
+  samples: Record<string, TelemetrySample>;
+}
+
+export interface FleetSnapshot {
+  drones: IncidentDrone[];
+  simulatorConnected: boolean;
 }

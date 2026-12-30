@@ -43,7 +43,7 @@ export function createApp(opts: AppOptions) {
     simSharedSecret: opts.simSharedSecret,
     corsOrigin: opts.corsOrigin,
     retained,
-    onDelivery: msg => live.deliver(msg),
+    onDelivery: (msg, at) => live.deliver(msg, at),
     onCommand: async (cmd: Command): Promise<CommandAck> => {
       try {
         return await sim.command(cmd);
@@ -53,6 +53,7 @@ export function createApp(opts: AppOptions) {
     },
     onSimStatus: (connected) => {
       simConnected = connected;
+      live.simStatus(connected);
     },
     faults: () => faults,
   });

@@ -1,6 +1,8 @@
 import { lazy, Suspense, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 import type { ResponseMarker } from '../components/ResponseMap';
+import { FleetPanel } from '../components/FleetPanel';
+import { freshness } from '../components/freshness';
 import type { Annotation, AnnotationChange, MapPoint, SharedLocation } from '@cockpit/protocol';
 import { AccessError, newSecret, requestRoom } from '../api/incidents';
 import { addVertex, AnnotationList, DrawingTools, type Draft } from './Annotations';
@@ -118,7 +120,9 @@ export function Room() {
   const [action, setAction] = useState<'leave' | 'end'>();
   const [busy, setBusy] = useState(false);
   const [ownerLeft, setOwnerLeft] = useState(() => sessionStorage.getItem(key(id) + ':left') === 'yes');
-  const { room, members, status, setStatus, offline, now, drone, move, annotations, annotate, messages, sendChat } = useLiveRoom(id, token, ownerLeft);
+  const { room, members, status, setStatus, offline, now, fleet, catalog, assign, presence, move, annotations, annotate, messages, sendChat } = useLiveRoom(id, token, ownerLeft);
+  const [selectedId, setSelectedId] = useState('');
+  const selected = fleet.drones.find(d => d.id === selectedId) ?? fleet.drones.find(d => d.available) ?? fleet.drones[0];
   const [draft, setDraft] = useState<Draft>();
   const [saving, setSaving] = useState(false);
   const [zoomTo, setZoomTo] = useState<Annotation>();
@@ -193,15 +197,21 @@ export function Room() {
     }
   }
   const current = members.filter(p => p.leftAt === null);
-  const droneOld = offline || !drone || now - drone.timestamp > 5000;
+  const locationState = (p: typeof members[number]) =>
+    freshness(presence[p.id] ?? p.location?.recordedAt, now, !offline && p.online, !!p.location);
   const markers: ResponseMarker[] = current.flatMap(p => {
     if (!p.location) return [];
-    const old = offline || !p.online;
-    return [{ ...p.location, id: p.id, label: p.name.slice(0, 22) + (old ? ' · Last known' : ''),
+    const state = locationState(p);
+    const old = state !== 'Live';
+    return [{ ...p.location, id: p.id, label: p.name.slice(0, 22) + (old ? ' · Last known' : ' · Live'),
       color: old ? '#79889b' : p.id === room.selfId ? '#245df4' : '#009877' }];
   });
-  if (drone) markers.push({ id: 'drone-1', ...drone,
-    label: droneOld ? 'Drone 1 · Last known' : 'Drone 1', color: droneOld ? '#79889b' : '#eb7322' });
+  for (const d of fleet.drones) {
+    if (!d.position) continue;
+    const state = freshness(d.position.timestamp, now, d.connected && !offline, d.available);
+    markers.push({ id: d.id, ...d.position, label: d.name + ' · ' + state,
+      color: state !== 'Live' ? '#79889b' : selected?.id === d.id ? '#ff622e' : '#f2a51a' });
+  }
   if (snapshot && !snapshot.annotation) markers.push({
     ...snapshot, id: 'message-location', label: 'Message · ' + snapshot.label, color: '#fa5db1',
   });
@@ -246,6 +256,11 @@ export function Room() {
       <Receipt key={urgent.sequence} message={urgent} selfId={room.selfId} offline={offline} send={sendChat}/>
     </section>}
     <div className="workspace">
+      <FleetPanel fleet={fleet} catalog={catalog} owner={owner} selected={selected} offline={offline}
+        now={now} assign={assign} select={d => {
+          setSelectedId(d.id);
+          if (d.position) setFocus({ ...d.position });
+        }}/>
       <div className="map-area" ref={mapArea}>
         {!draft && <div className="map-bar"><strong>{moving && !offline ? 'Select your position on the map' : 'Simulated positions'}</strong>
           <button className="primary" disabled={offline} aria-pressed={moving} onClick={() => setMoving(!moving)}>
@@ -261,16 +276,13 @@ export function Room() {
           <ResponseMap markers={markers} focus={focus} annotations={annotations} draft={draft} zoomTo={zoomTo} snapshot={snapshot?.annotation}
             moving={(moving || !!draft) && !offline && !saving} onMove={place}/>
         </Suspense>
-        <button className="drone-row" disabled={!drone} onClick={() => drone && setFocus({ ...drone })}>
-          Drone 1 · {!drone ? 'Unavailable' : (droneOld ? 'Last known · ' : '') + coords(drone) + ' · ' + Math.round(drone.height) + ' m'}
-        </button>
       </div>
       <aside ref={panel}>
         <div className="chat-tabs">
           <button aria-pressed={!chatOpen} onClick={() => toggleChat(false)}>Team &amp; map</button>
           <button aria-pressed={chatOpen} onClick={() => toggleChat(true)}>Messages{!chatOpen && unread ? ' · ' + unread : ''}</button>
         </div>
-        <Chat id={id} token={token} selfId={room.selfId} members={members} annotations={annotations} messages={messages}
+        <Chat drones={fleet.drones} id={id} token={token} selfId={room.selfId} members={members} annotations={annotations} messages={messages}
           open={chatOpen} offline={offline} send={sendChat} locate={showLocation}/>
         <div hidden={chatOpen}>
         {room.invitation && <Invitation url={location.origin + '/join/' + id + '#' + room.invitation}/>}
@@ -291,7 +303,7 @@ export function Room() {
               </div>
               {!left && location && <button className="locate" onClick={() => setFocus({ ...location })}
                 aria-label={'Locate ' + p.name + ' on map'}>
-                {!live && 'Last known · '}{coords(location)} ↗
+                <b data-fresh={locationState(p)}>{locationState(p)}</b> {coords(location)} ↗
               </button>}
             </div>
           </li>;
