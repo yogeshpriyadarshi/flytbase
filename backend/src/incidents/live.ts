@@ -1,6 +1,6 @@
 import type { Server } from 'socket.io';
 import { DEVICES_TOPIC, SIM_SITE, topic } from '@cockpit/protocol';
-import type { AnnotationChange, AnnotationResult, DeviceInfo, GlobalPositionPayload, LocatedParticipant, MapPoint, PublishMessage, RoomDrone } from '@cockpit/protocol';
+import type { ChatMessage, AnnotationChange, AnnotationResult, DeviceInfo, GlobalPositionPayload, LocatedParticipant, MapPoint, PublishMessage, RoomDrone } from '@cockpit/protocol';
 import { hash } from './router.js';
 import type { IncidentStore } from './store.js';
 
@@ -53,6 +53,7 @@ export function attachIncidentRooms(io: Server, store: IncidentStore, org: strin
           longitude: SIM_SITE.longitude + radius * Math.sin(angle) });
       }
     }
+    socket.emit('chat:history', store.messages(id, actorId));
     socket.emit('annotations', store.annotations(id));
     socket.emit('drone', drone);
     refresh(id);
@@ -89,6 +90,11 @@ export function attachIncidentRooms(io: Server, store: IncidentStore, org: strin
 
   return {
     refresh,
+    drone: () => drone,
+    publishMessage(id: string, message: ChatMessage) {
+      const targets = message.public ? room(id) : [message.senderId, ...message.recipients].map(person);
+      ns.to(targets).emit('chat:message', message);
+    },
     kick: () => ns.disconnectSockets(true),
     revoke(id: string, memberId?: string) {
       const target = memberId ? person(memberId) : room(id);

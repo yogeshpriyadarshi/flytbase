@@ -15,6 +15,7 @@ interface Props {
   annotations: Annotation[];
   draft?: Shape;
   zoomTo?: Annotation;
+  snapshot?: Annotation;
   focus?: MapPoint;
   moving: boolean;
   onMove: (where: MapPoint) => void;
@@ -27,7 +28,7 @@ function center(viewer: Cesium.Viewer, target: MapPoint) {
   });
 }
 
-export function ResponseMap({ markers, annotations, draft, zoomTo, focus, moving, onMove }: Props) {
+export function ResponseMap({ markers, annotations, draft, zoomTo, snapshot, focus, moving, onMove }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const previous = useRef(new Map<string, ResponseMarker>());
   const viewer = useRef<Cesium.Viewer>();
@@ -115,6 +116,18 @@ export function ResponseMap({ markers, annotations, draft, zoomTo, focus, moving
       map.scene.requestRender();
     };
   }, [draft]);
+
+  useEffect(() => {
+    const map = viewer.current;
+    if (!map || !snapshot) return;
+    draw(map.entities, 'mark:snapshot', snapshot, false, true);
+    map.scene.requestRender();
+    return () => {
+      if (map.isDestroyed()) return;
+      map.entities.removeById('mark:snapshot');
+      map.scene.requestRender();
+    };
+  }, [snapshot]);
 
   useEffect(() => {
     const map = viewer.current;

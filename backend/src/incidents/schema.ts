@@ -62,3 +62,24 @@ export const accessSchema = `
   );
   PRAGMA user_version = 2;
 `;
+
+export const chatSchema = `
+  CREATE TABLE chat_submissions (
+    incidentId TEXT NOT NULL,
+    actorId TEXT NOT NULL,
+    requestId TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    sequence INTEGER NOT NULL,
+    attachment BLOB,
+    PRIMARY KEY (incidentId, actorId, requestId),
+    UNIQUE (incidentId, sequence),
+    FOREIGN KEY (incidentId, sequence) REFERENCES incident_events(incidentId, sequence)
+  );
+  CREATE TRIGGER submissions_no_edit BEFORE UPDATE ON chat_submissions
+    BEGIN SELECT RAISE(ABORT, 'immutable submission'); END;
+  CREATE TRIGGER submissions_no_delete BEFORE DELETE ON chat_submissions
+    BEGIN SELECT RAISE(ABORT, 'immutable submission'); END;
+  CREATE INDEX chat_events ON incident_events(incidentId, sequence)
+    WHERE json_extract(data, '$.type') IN ('chat.sent', 'chat.acknowledged');
+  PRAGMA user_version = 3;
+`;

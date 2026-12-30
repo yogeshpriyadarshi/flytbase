@@ -243,6 +243,8 @@ export type IncidentActivity =
 
 export type IncidentEventData =
   | IncidentActivity
+  | { type: 'chat.sent'; actorId: string; content: ChatContent }
+  | { type: 'chat.acknowledged'; actorId: string; messageSequence: number }
   | { type: 'annotation.created' | 'annotation.updated' | 'annotation.deleted'; actorId: string; annotation: Annotation }
   | { type: 'incident.started' | 'participant.joined'; actorId: string; name: string }
   | { type: 'incident.ended' | 'participant.left'; actorId: string };
@@ -304,3 +306,45 @@ export interface AnnotationChange {
 }
 
 export type AnnotationResult = { ok: true } | { ok: false; error: string };
+
+export const attachmentLimit = 5 * 1024 * 1024;
+export const attachmentTypes = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf', 'text/plain'] as const;
+
+export interface ChatFile {
+  name: string;
+  type: typeof attachmentTypes[number];
+}
+
+export type ChatContext = { kind: 'location' } | { kind: 'drone' }
+  | { kind: 'annotation'; id: string; version: number };
+
+export interface ChatDraft {
+  requestId: string;
+  text: string;
+  recipients: 'everyone' | string[];
+  emergency: boolean;
+  context?: ChatContext;
+  file?: ChatFile & { base64: string };
+}
+
+export interface SharedLocation extends MapPoint {
+  label: string;
+  recordedAt: number;
+  annotation?: Annotation;
+}
+
+export interface ChatContent {
+  senderId: string;
+  text: string;
+  public: boolean;
+  recipients: string[];
+  emergency: boolean;
+  location?: SharedLocation;
+  file?: ChatFile & { size: number };
+}
+
+export interface ChatMessage extends ChatContent {
+  sequence: number;
+  sentAt: number;
+  acknowledgements: { actorId: string; recordedAt: number }[];
+}

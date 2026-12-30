@@ -39,6 +39,25 @@ owner can edit or remove a mark. Use **Undo** to remove the last point or
 **Redraw** to replace the boundary. If someone else saves a newer revision,
 cancel your draft and edit the latest version.
 
+### Chat and acknowledgement
+
+Open **Chat** in an incident. The default audience is everyone. Choose
+**Selected people** and check one or more names for a private conversation.
+Only the sender and selected participants receive that message and its files.
+People who join later can read the public conversation.
+
+Use **Photo** for camera capture on supported devices or **File** for a JPEG,
+PNG, WebP, PDF or plain text file up to 5 MiB. Link your simulated position,
+Drone 1 or a shared map mark to save its position with the message. Select the
+location in chat to display that snapshot in pink. Clear it to return to the
+current view.
+
+Choose **Emergency** to broadcast a written instruction. It stays visible for
+each original recipient until they acknowledge it. Expand the count beneath a
+sent message to see who has confirmed. A missing acknowledgement means the
+person has not confirmed receipt. It does not establish whether they saw it.
+If sending times out, retry the unchanged draft to reuse its request ID.
+
 The original simulator,
 control API and cockpit are local development tools with unrestricted access.
 Keep this stack local.

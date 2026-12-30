@@ -1,6 +1,7 @@
 import { createHash, createHmac } from 'node:crypto';
 import { Router, type Request, type Response } from 'express';
-import type { Incident, IncidentRoom, Participant } from '@cockpit/protocol';
+import { ChatError } from './chat.js';
+import type { ChatMessage, RoomDrone, Incident, IncidentRoom, Participant } from '@cockpit/protocol';
 import type { IncidentStore } from './store.js';
 
 export const hash = (value: string) => createHash('sha256').update(value).digest('hex');
@@ -12,6 +13,8 @@ const denied = (res: Response) => res.status(403).json({ error: 'This link or se
 const ended = (res: Response) => res.status(410).json({ error: 'This incident has ended.' });
 
 export function incidentRouter(store: IncidentStore, live?: {
+  drone(): RoomDrone | null;
+  publishMessage(id: string, message: ChatMessage): void;
   refresh(id: string): void;
   revoke(id: string, memberId?: string): void;
 }) {
@@ -56,7 +59,7 @@ export function incidentRouter(store: IncidentStore, live?: {
     return res.status(201).json({ id });
   });
 
-  function authorized(action: (res: Response, incident: Incident, member: Participant, token: string) => void,
+  function authorized(action: (res: Response, incident: Incident, member: Participant, token: string, req: Request) => void,
     allowDepartedOwner = false) {
     return (req: Request, res: Response) => {
       const token = bearer(req);
@@ -65,7 +68,7 @@ export function incidentRouter(store: IncidentStore, live?: {
       const incident = store.get(member.incidentId)!;
       if (incident.endedAt !== null) return ended(res);
       if (member.leftAt !== null && !(allowDepartedOwner && incident.ownerId === member.id)) return denied(res);
-      action(res, incident, member, token);
+      action(res, incident, member, token, req);
     };
   }
 
@@ -76,6 +79,29 @@ export function incidentRouter(store: IncidentStore, live?: {
     };
     res.json(room);
   }));
+  function publish(res: Response, id: string, write: () => ChatMessage) {
+    try {
+      const message = write();
+      live?.publishMessage(id, message);
+      res.json(message);
+    } catch (error) {
+      if (error instanceof ChatError) return res.status(400).json({ error: error.message });
+      throw error;
+    }
+  }
+
+  router.post('/:id/messages', authorized((res, incident, member, _token, req) => {
+    publish(res, incident.id, () => store.sendMessage(incident.id, member.id, req.body, live?.drone() ?? null));
+  }));
+  router.post('/:id/messages/:sequence/ack', authorized((res, incident, member, _token, req) => {
+    publish(res, incident.id, () => store.acknowledge(incident.id, member.id, Number(req.params.sequence)));
+  }));
+  router.get('/:id/messages/:sequence/file', authorized((res, incident, member, _token, req) => {
+    const bytes = store.attachment(incident.id, member.id, Number(req.params.sequence));
+    if (!bytes) return res.sendStatus(404);
+    res.set('X-Content-Type-Options', 'nosniff').attachment().type('application/octet-stream').send(bytes);
+  }));
+
   router.post('/:id/leave', authorized((res, incident, member) => {
     store.leave(incident.id, member.id);
     live?.revoke(incident.id, member.id);

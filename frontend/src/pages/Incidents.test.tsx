@@ -144,3 +144,53 @@ it('keeps drafts private, supports undo, and waits for a server snapshot before 
   await act(async () => feed.send('annotations', []));
   expect(screen.getByTestId('map')).not.toHaveTextContent('Gate');
 });
+
+it('keeps a private draft after a timeout, reuses its key and merges HTTP and live delivery', async () => {
+  sessionStorage.setItem('incident:abc', 'a'.repeat(64));
+  const fetch = openEntry('/room/abc', true);
+  await screen.findByText('Alex (you)');
+  act(() => feed.send('roster', [
+    { id: 'a', name: 'Alex', leftAt: null, online: true },
+    { id: 'b', name: 'Sam', leftAt: null, online: false },
+  ]));
+  fireEvent.click(screen.getByText('Chat'));
+  fireEvent.change(screen.getByLabelText('Send to'), { target: { value: 'selected' } });
+  fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Check gate' } });
+  expect(screen.getByText('Send privately')).toBeDisabled();
+  fireEvent.click(screen.getByRole('checkbox', { name: /Sam/ }));
+  fireEvent.change(screen.getByLabelText('Link location'), { target: { value: 'location' } });
+  fetch.mockRejectedValueOnce(new Error('timeout'));
+  fireEvent.click(screen.getByText('Send privately'));
+  await screen.findByText(/Send unconfirmed/);
+  const draft = JSON.parse(fetch.mock.calls.at(-1)![1].body);
+  expect(draft).toMatchObject({ recipients: ['b'], context: { kind: 'location' }, emergency: false });
+  const sent = { sequence: 5, sentAt: Date.now(), senderId: 'a', public: false, recipients: ['b'],
+    text: draft.text, emergency: false, acknowledgements: [] };
+  fetch.mockResolvedValueOnce(Response.json(sent));
+  fireEvent.click(screen.getByText('Send privately'));
+  await screen.findByText('Acknowledged 0/1');
+  expect(JSON.parse(fetch.mock.calls.at(-1)![1].body)).toEqual(draft);
+  act(() => feed.send('chat:message', sent));
+  expect(screen.getAllByText('Check gate')).toHaveLength(1);
+  expect(screen.getByLabelText('Message')).toHaveValue('');
+});
+
+it('highlights an emergency outside chat until the acknowledgement is confirmed', async () => {
+  sessionStorage.setItem('incident:abc', 'b'.repeat(64));
+  const fetch = openEntry('/room/abc', false);
+  await screen.findByText('Sam (you)');
+  act(() => feed.send('roster', [
+    { id: 'a', name: 'Alex', leftAt: null, online: true },
+    { id: 'b', name: 'Sam', leftAt: null, online: true },
+  ]));
+  const alert = { sequence: 7, sentAt: Date.now(), senderId: 'a', public: true, recipients: ['b'],
+    text: 'Pull back', emergency: true, acknowledgements: [] };
+  act(() => feed.send('chat:history', [alert]));
+  expect(screen.getByRole('alert')).toHaveTextContent('Pull back');
+  fetch.mockResolvedValueOnce(Response.json({ ...alert, acknowledgements: [{ actorId: 'b', recordedAt: Date.now() }] }));
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Acknowledge' })); });
+  expect(fetch.mock.calls.at(-1)![0]).toMatch(/messages\/7\/ack$/);
+  expect(screen.queryByRole('alert')).toBeNull();
+  act(() => feed.send('chat:message', alert));
+  expect(screen.queryByRole('alert')).toBeNull();
+});

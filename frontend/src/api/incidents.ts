@@ -15,7 +15,7 @@ export async function requestRoom<T>(path: string, token: string, body?: object)
     method: body ? 'POST' : 'GET',
     headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(8000),
+    signal: AbortSignal.timeout(body && 'file' in body && body.file ? 60000 : 8000),
   });
   if (response.status === 204) return undefined as T;
   const result = await response.json();

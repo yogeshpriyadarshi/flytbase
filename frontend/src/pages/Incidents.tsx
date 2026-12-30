@@ -1,9 +1,10 @@
 import { lazy, Suspense, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 import type { ResponseMarker } from '../components/ResponseMap';
-import type { Annotation, AnnotationChange, MapPoint } from '@cockpit/protocol';
+import type { Annotation, AnnotationChange, MapPoint, SharedLocation } from '@cockpit/protocol';
 import { AccessError, newSecret, requestRoom } from '../api/incidents';
 import { addVertex, AnnotationList, DrawingTools, type Draft } from './Annotations';
+import { Chat, Receipt } from './Chat';
 import { useLiveRoom } from './useLiveRoom';
 import './incidents.css';
 
@@ -117,10 +118,14 @@ export function Room() {
   const [action, setAction] = useState<'leave' | 'end'>();
   const [busy, setBusy] = useState(false);
   const [ownerLeft, setOwnerLeft] = useState(() => sessionStorage.getItem(key(id) + ':left') === 'yes');
-  const { room, members, status, setStatus, offline, now, drone, move, annotations, annotate } = useLiveRoom(id, token, ownerLeft);
+  const { room, members, status, setStatus, offline, now, drone, move, annotations, annotate, messages, sendChat } = useLiveRoom(id, token, ownerLeft);
   const [draft, setDraft] = useState<Draft>();
   const [saving, setSaving] = useState(false);
   const [zoomTo, setZoomTo] = useState<Annotation>();
+  const [chatOpen, setChatOpen] = useState(false);
+  const [seen, setSeen] = useState(0);
+  const [snapshot, setSnapshot] = useState<SharedLocation>();
+  const panel = useRef<HTMLElement>(null);
   const mapArea = useRef<HTMLDivElement>(null);
   const [moving, setMoving] = useState(false);
   const [focus, setFocus] = useState<MapPoint>();
@@ -169,6 +174,24 @@ export function Room() {
     {error && <p role="alert">{error}</p>}
   </Notice>;
   if (!room) return <Notice title={offline ? 'Reconnecting…' : 'Opening room…'} />;
+  const alerts = messages.filter(m => m.emergency && m.recipients.includes(room.selfId)
+    && !m.acknowledgements.some(a => a.actorId === room.selfId));
+  const urgent = alerts.at(-1);
+  const unread = messages.filter(m => m.sequence > seen && m.senderId !== room.selfId).length;
+  function toggleChat(open: boolean) {
+    if (!open) setSeen(messages.at(-1)?.sequence ?? 0);
+    setChatOpen(open);
+    if (open) panel.current?.scrollIntoView?.({ block: 'nearest' });
+    if (panel.current) panel.current.scrollTop = 0;
+  }
+  function showLocation(location: SharedLocation) {
+    setSnapshot(location);
+    if (location.annotation) locateMark(location.annotation);
+    else {
+      setFocus({ ...location });
+      mapArea.current?.scrollIntoView?.({ block: 'nearest' });
+    }
+  }
   const current = members.filter(p => p.leftAt === null);
   const droneOld = offline || !drone || now - drone.timestamp > 5000;
   const markers: ResponseMarker[] = current.flatMap(p => {
@@ -179,6 +202,9 @@ export function Room() {
   });
   if (drone) markers.push({ id: 'drone-1', ...drone,
     label: droneOld ? 'Drone 1 · Last known' : 'Drone 1', color: droneOld ? '#79889b' : '#eb7322' });
+  if (snapshot && !snapshot.annotation) markers.push({
+    ...snapshot, id: 'message-location', label: 'Message · ' + snapshot.label, color: '#fa5db1',
+  });
   function changeDraft(next?: Draft) {
     setError('');
     setDraft(next);
@@ -210,8 +236,15 @@ export function Room() {
     <div className="room-heading">
       <div><div className="kicker" role="status">{offline ? 'Reconnecting · Last known details' : 'Active incident'} · {elapsed(room.incident.startedAt)}</div>
         <h1>{room.incident.name}</h1></div>
-      <footer>{button('leave')}{owner && button('end')}</footer>
+      <footer><button className="primary" aria-expanded={chatOpen} onClick={() => toggleChat(!chatOpen)}>
+        {chatOpen ? 'Team & map' : 'Chat' + (unread ? ' (' + unread + ')' : '')}
+      </button>{button('leave')}{owner && button('end')}</footer>
     </div>
+    {urgent && <section className="emergency-banner" role="alert">
+      <div><strong>Emergency · {members.find(m => m.id === urgent.senderId)?.name} · {new Date(urgent.sentAt).toLocaleTimeString()}</strong>
+        <div>{urgent.text}</div>{alerts.length > 1 && <span>{alerts.length - 1} more pending</span>}</div>
+      <Receipt key={urgent.sequence} message={urgent} selfId={room.selfId} offline={offline} send={sendChat}/>
+    </section>}
     <div className="workspace">
       <div className="map-area" ref={mapArea}>
         {!draft && <div className="map-bar"><strong>{moving && !offline ? 'Select your position on the map' : 'Simulated positions'}</strong>
@@ -220,15 +253,26 @@ export function Room() {
           </button></div>}
         {!moving && <DrawingTools draft={draft} setDraft={changeDraft} disabled={offline} busy={saving} save={save}/>}
         {error && <p role="alert">{error}</p>}
+        {snapshot && <div className="map-bar snapshot">
+          <span>Message snapshot · {snapshot.label} · {new Date(snapshot.recordedAt).toLocaleString()}</span>
+          <button onClick={() => setSnapshot(undefined)}>Clear snapshot</button>
+        </div>}
         <Suspense fallback={<div className="no-map">Loading map…</div>}>
-          <ResponseMap markers={markers} focus={focus} annotations={annotations} draft={draft} zoomTo={zoomTo}
+          <ResponseMap markers={markers} focus={focus} annotations={annotations} draft={draft} zoomTo={zoomTo} snapshot={snapshot?.annotation}
             moving={(moving || !!draft) && !offline && !saving} onMove={place}/>
         </Suspense>
         <button className="drone-row" disabled={!drone} onClick={() => drone && setFocus({ ...drone })}>
           Drone 1 · {!drone ? 'Unavailable' : (droneOld ? 'Last known · ' : '') + coords(drone) + ' · ' + Math.round(drone.height) + ' m'}
         </button>
       </div>
-      <aside>
+      <aside ref={panel}>
+        <div className="chat-tabs">
+          <button aria-pressed={!chatOpen} onClick={() => toggleChat(false)}>Team &amp; map</button>
+          <button aria-pressed={chatOpen} onClick={() => toggleChat(true)}>Messages{!chatOpen && unread ? ' · ' + unread : ''}</button>
+        </div>
+        <Chat id={id} token={token} selfId={room.selfId} members={members} annotations={annotations} messages={messages}
+          open={chatOpen} offline={offline} send={sendChat} locate={showLocation}/>
+        <div hidden={chatOpen}>
         {room.invitation && <Invitation url={location.origin + '/join/' + id + '#' + room.invitation}/>}
         <AnnotationList items={annotations} members={members} selfId={room.selfId} owner={owner}
           disabled={offline || moving || !!draft || saving} locate={locateMark} edit={changeDraft}
@@ -252,6 +296,7 @@ export function Room() {
             </div>
           </li>;
         })}</ul>
+        </div>
       </aside>
     </div>{modal}
   </section></Frame>;

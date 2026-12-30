@@ -1,10 +1,12 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import Database from 'better-sqlite3';
+import type { ChatContent, ChatDraft, ChatMessage, RoomDrone, SharedLocation } from '@cockpit/protocol';
+import { ChatError, readAttachment, visibleTo } from './chat.js';
 import type { Annotation, AnnotationChange, AnnotationResult, Incident, IncidentActivity, IncidentEvent, IncidentEventData, Participant } from '@cockpit/protocol';
 import { validateChange } from './annotations.js';
-import { accessSchema, schema } from './schema.js';
+import { accessSchema, chatSchema, schema } from './schema.js';
 
 export class IncidentStore {
   private readonly db: Database.Database;
@@ -19,7 +21,8 @@ export class IncidentStore {
         const version = db.pragma('user_version', { simple: true });
         if (version === 0) db.exec(schema);
         if (version === 0 || version === 1) db.exec(accessSchema);
-        else if (version !== 2) throw new Error('Unsupported incident database version');
+        if (version === 0 || version === 1 || version === 2) db.exec(chatSchema);
+        else if (version !== 3) throw new Error('Unsupported incident database version');
         db.exec(`CREATE INDEX IF NOT EXISTS participant_locations ON incident_events(incidentId, actorId, sequence)
           WHERE json_extract(data, '$.type') = 'participant.location'`);
       }).immediate();
@@ -139,6 +142,102 @@ export class IncidentStore {
       this.active(id);
       return this.record(id, activity);
     }).immediate();
+  }
+
+  private chatLog(id: string, sequence?: number) {
+    const rows = this.db.prepare<[string, number | null, number | null, number | null], { sequence: number; recordedAt: number; data: string }>(`
+      SELECT sequence, recordedAt, data FROM incident_events WHERE incidentId = ?
+      AND json_extract(data, '$.type') IN ('chat.sent', 'chat.acknowledged')
+      AND (? IS NULL OR sequence = ? OR json_extract(data, '$.messageSequence') = ?)
+      ORDER BY sequence
+    `).all(id, sequence ?? null, sequence ?? null, sequence ?? null);
+    const messages = new Map<number, ChatMessage>();
+    for (const row of rows) {
+      const data: IncidentEventData = JSON.parse(row.data);
+      if (data.type === 'chat.sent') {
+        messages.set(row.sequence, { ...data.content, sequence: row.sequence, sentAt: row.recordedAt, acknowledgements: [] });
+      } else if (data.type === 'chat.acknowledged') {
+        messages.get(data.messageSequence)?.acknowledgements.push({ actorId: data.actorId, recordedAt: row.recordedAt });
+      }
+    }
+    return messages;
+  }
+
+  messages(id: string, actorId: string) {
+    return [...this.chatLog(id).values()].filter(m => visibleTo(m, actorId));
+  }
+
+  private context(id: string, actorId: string, ref: ChatDraft['context'], drone: RoomDrone | null): SharedLocation | undefined {
+    if (ref === undefined) return;
+    if (ref?.kind === 'location') {
+      const point = this.lastLocation(id, actorId);
+      if (point) return { ...point, label: 'Shared position' };
+    } else if (ref?.kind === 'drone' && drone && Date.now() - drone.timestamp <= 5000) {
+      return { label: 'Drone 1', latitude: drone.latitude, longitude: drone.longitude, recordedAt: drone.timestamp };
+    } else if (ref?.kind === 'annotation') {
+      const mark = this.annotations(id).find(a => a.id === ref.id && a.version === ref.version);
+      if (mark) return { ...mark.points[0], label: mark.label, annotation: mark, recordedAt: mark.updatedAt };
+    }
+    throw new ChatError('The location changed or is unavailable. Choose it again.');
+  }
+
+  sendMessage(id: string, actorId: string, draft: ChatDraft, drone: RoomDrone | null = null): ChatMessage {
+    if (typeof draft?.requestId !== 'string' || !/^[a-f0-9]{64}$/.test(draft.requestId)
+      || typeof draft.text !== 'string' || draft.text.length > 2000 || typeof draft.emergency !== 'boolean') {
+      throw new ChatError('Use a message of up to 2,000 characters.');
+    }
+    const digest = createHash('sha256').update(JSON.stringify(draft)).digest('hex');
+    return this.db.transaction(() => {
+      this.active(id);
+      const prior = this.db.prepare<[string, string, string], { digest: string; sequence: number }>(
+        'SELECT digest, sequence FROM chat_submissions WHERE incidentId = ? AND actorId = ? AND requestId = ?'
+      ).get(id, actorId, draft.requestId);
+      if (prior) {
+        if (prior.digest !== digest) throw new ChatError('The original message was already sent. Review the conversation.');
+        return this.chatLog(id, prior.sequence).get(prior.sequence)!;
+      }
+      const everyone = draft.recipients === 'everyone';
+      const eligible = this.participants(id).filter(p => p.leftAt === null && p.id !== actorId).map(p => p.id);
+      const recipients = Array.isArray(draft.recipients) ? [...new Set(draft.recipients)] : [];
+      if (!everyone && (!recipients.length || recipients.some(r => !eligible.includes(r)))) {
+        throw new ChatError('Select participants who are still in this incident.');
+      }
+      const text = draft.text.trim();
+      if (draft.emergency && (!everyone || !text)) throw new ChatError('An emergency needs text and must go to everyone.');
+      const bytes = readAttachment(draft.file);
+      const location = this.context(id, actorId, draft.context, drone);
+      if (!text && !location && !bytes) throw new ChatError('Add text, a location or a file.');
+      const content: ChatContent = {
+        senderId: actorId, text, public: everyone, recipients: everyone ? eligible : recipients,
+        emergency: draft.emergency, location,
+        file: bytes && draft.file ? { name: draft.file.name, type: draft.file.type, size: bytes.length } : undefined,
+      };
+      const event = this.record(id, { type: 'chat.sent', actorId, content });
+      this.db.prepare('INSERT INTO chat_submissions VALUES (?, ?, ?, ?, ?, ?)')
+        .run(id, actorId, draft.requestId, digest, event.sequence, bytes ?? null);
+      return { ...content, sequence: event.sequence, sentAt: event.recordedAt, acknowledgements: [] };
+    }).immediate();
+  }
+
+  acknowledge(id: string, actorId: string, sequence: number): ChatMessage {
+    return this.db.transaction(() => {
+      this.active(id);
+      const message = this.chatLog(id, sequence).get(sequence);
+      if (!message?.recipients.includes(actorId)) throw new ChatError('Acknowledgement unavailable.');
+      if (!message.acknowledgements.some(a => a.actorId === actorId)) {
+        const event = this.record(id, { type: 'chat.acknowledged', actorId, messageSequence: sequence });
+        message.acknowledgements.push({ actorId, recordedAt: event.recordedAt });
+      }
+      return message;
+    }).immediate();
+  }
+
+  attachment(id: string, actorId: string, sequence: number) {
+    const message = this.chatLog(id, sequence).get(sequence);
+    if (!message?.file || !visibleTo(message, actorId)) return;
+    return this.db.prepare<[string, number], { attachment: Buffer }>(
+      'SELECT attachment FROM chat_submissions WHERE incidentId = ? AND sequence = ?'
+    ).get(id, sequence)?.attachment;
   }
 
   // The immutable event log is also the source of truth for map revisions.

@@ -128,3 +128,27 @@ SQLite records each revision and actor in the immutable incident log. The latest
 revision per ID determines the current map. A deletion stays in history and
 prevents an old command from recreating that mark. Boundaries are checked in
 local longitude and latitude coordinates, appropriate for the simulated site.
+
+## Incident chat
+
+All chat routes require active membership. Paths below are relative to
+`/api/incidents/:id`.
+
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/messages` | Submit a ChatDraft with a fresh request ID and optional base64 file |
+| POST | `/messages/:sequence/ack` | Explicit acknowledgement by an original recipient |
+| GET | `/messages/:sequence/file` | Retrieve attachment bytes after checking message visibility |
+
+The server emits a filtered `chat:history` snapshot on socket connection.
+A `chat:message` event carries one message with current acknowledgements.
+Private messages use the sender and recipients' member rooms. The owner has
+no implicit access to other people's private messages. Public messages are
+visible to later participants, while the receipt list is fixed at send time.
+
+Schema version 3 stores attachment bytes and retry keys in SQLite alongside
+the ordered event log. The transaction commits before delivery. The client
+merges HTTP and socket responses by event sequence. Reconnects replay all
+visible metadata, so very long incidents may eventually need pagination.
+Attachments are fetched on demand. File checks cover size, extension and
+basic format signatures. They do not scan files for malware.

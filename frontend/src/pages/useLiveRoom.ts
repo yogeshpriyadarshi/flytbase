@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { io, type Socket } from 'socket.io-client';
-import type { Annotation, AnnotationChange, AnnotationResult, IncidentRoom, LocatedParticipant, MapPoint, RoomDrone } from '@cockpit/protocol';
+import type { ChatMessage, ChatDraft, Annotation, AnnotationChange, AnnotationResult, IncidentRoom, LocatedParticipant, MapPoint, RoomDrone } from '@cockpit/protocol';
 import { config } from '../config';
 import { AccessError, requestRoom } from '../api/incidents';
 
@@ -9,6 +9,14 @@ type Status = 'open' | 'ended' | 'denied' | 'left';
 export function useLiveRoom(id: string, token: string, ownerLeft: boolean) {
   const [room, setRoom] = useState<IncidentRoom>();
   const [status, setStatus] = useState<Status>('open');
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  function merge(message: ChatMessage) {
+    setMessages(previous => {
+      const current = previous.find(m => m.sequence === message.sequence);
+      if (current && current.acknowledgements.length >= message.acknowledgements.length) return previous;
+      return [...previous.filter(m => m.sequence !== message.sequence), message].sort((a, b) => a.sequence - b.sequence);
+    });
+  }
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const [members, setMembers] = useState<LocatedParticipant[]>([]);
   const [drone, setDrone] = useState<RoomDrone | null>(null);
@@ -47,6 +55,8 @@ export function useLiveRoom(id: string, token: string, ownerLeft: boolean) {
       setMembers(people);
       setOffline(false);
     });
+    socket.on('chat:history', setMessages);
+    socket.on('chat:message', merge);
     socket.on('drone', setDrone);
     socket.on('annotations', setAnnotations);
     socket.on('revoked', revoke);
@@ -103,5 +113,11 @@ export function useLiveRoom(id: string, token: string, ownerLeft: boolean) {
     }
   }
 
-  return { room, annotations, annotate, members, status, setStatus, drone, offline, now, move };
+  async function sendChat(input: ChatDraft | number) {
+    const ack = typeof input === 'number';
+    const path = '/' + id + '/messages' + (ack ? '/' + input + '/ack' : '');
+    merge(await requestRoom<ChatMessage>(path, token, ack ? {} : input));
+  }
+
+  return { room, messages, sendChat, annotations, annotate, members, status, setStatus, drone, offline, now, move };
 }

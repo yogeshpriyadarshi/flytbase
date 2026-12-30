@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import type { Annotation, LocatedParticipant, RoomDrone } from '@cockpit/protocol';
+import type { ChatMessage, Annotation, LocatedParticipant, RoomDrone } from '@cockpit/protocol';
 import { afterEach, afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import { io as ioc, type Socket } from 'socket.io-client';
@@ -177,6 +177,50 @@ describe('live incident rooms', () => {
     await expect(connect({ id: a.id, token: a.token }, '/incidents')).rejects.toThrow('ended');
     expect(foreign).toHaveLength(0);
     expect(outsider.connected).toBe(true);
+  });
+
+  it('limits private messages, acknowledgements, replay and attachments to the selected group', async () => {
+    const { id, token, invitation } = await create();
+    const url = '/api/incidents/' + id;
+    const people = [];
+    for (const name of ['Sender', 'Medic', 'Pilot']) {
+      const auth = 'Bearer ' + secret();
+      await request(app.app).post(url + '/join').set('Authorization', auth).send({ name, invitation }).expect(201);
+      const room = await request(app.app).get(url).set('Authorization', auth).expect(200);
+      const socket = open(id, auth.slice(7));
+      await next(socket);
+      people.push({ auth, socket, actor: room.body.selfId });
+    }
+    const [sender, medic, pilot] = people;
+    const owner = open(id, token);
+    await next(owner);
+    const received: ChatMessage[] = [];
+    owner.on('chat:message', message => received.push(message));
+    const text = 'Private field report';
+    const bytes = Buffer.alloc(130000, 65);
+    const draft = { text, recipients: [medic.actor, pilot.actor], emergency: false, requestId: secret(),
+      file: { name: 'report.txt', type: 'text/plain', base64: bytes.toString('base64') } };
+    const deliveries = people.map(p => next<ChatMessage>(p.socket, 'chat:message'));
+    const sent = await request(app.app).post(url + '/messages').set('Authorization', sender.auth).send(draft).expect(200);
+    for (const message of await Promise.all(deliveries)) {
+      expect(message.text).toBe(text);
+      expect(message.file).not.toHaveProperty('base64');
+    }
+    const path = url + '/messages/' + sent.body.sequence;
+    await request(app.app).get(path + '/file').set('Authorization', 'Bearer ' + token).expect(404);
+    await request(app.app).post(path + '/ack').set('Authorization', 'Bearer ' + token).expect(400);
+    const file = await request(app.app).get(path + '/file').set('Authorization', medic.auth).expect(200);
+    expect(bytes.equals(file.body)).toBe(true);
+    const seen = next<ChatMessage>(sender.socket, 'chat:message');
+    await request(app.app).post(path + '/ack').set('Authorization', medic.auth).expect(200);
+    expect((await seen).acknowledgements).toMatchObject([{ actorId: medic.actor }]);
+    expect(await next<ChatMessage[]>(open(id, pilot.auth.slice(7)), 'chat:history')).toMatchObject([{ text }]);
+    expect(await next<ChatMessage[]>(open(id, token), 'chat:history')).toEqual([]);
+    expect(received).toHaveLength(0);
+    await request(app.app).post(url + '/leave').set('Authorization', medic.auth).expect(204);
+    await request(app.app).get(path + '/file').set('Authorization', medic.auth).expect(403);
+    await request(app.app).post(url + '/end').set('Authorization', 'Bearer ' + token).expect(204);
+    await request(app.app).get(path + '/file').set('Authorization', pilot.auth).expect(410);
   });
 
   it('shares marks only with the incident, including late join, reconnect and removal', async () => {

@@ -21,6 +21,46 @@ describe('incident storage', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  it('replays offline broadcasts with the original audience and map revision after a restart', () => {
+    const { id, ownerId } = store.create('Site', 'Owner');
+    const sam = store.join(id, 'Sam');
+    const mark = 'a'.repeat(64);
+    const shape = { kind: 'pin' as const, label: 'Gate', points: [{ latitude: 18, longitude: 73 }] };
+    store.annotate(id, ownerId, { id: mark, version: 0, shape });
+    const draft = { requestId: 'b'.repeat(64), text: 'Evacuate', recipients: 'everyone' as const,
+      emergency: true, context: { kind: 'annotation' as const, id: mark, version: 1 },
+      file: { name: 'route.txt', type: 'text/plain' as const, base64: Buffer.from('East').toString('base64') } };
+    const sent = store.sendMessage(id, ownerId, draft);
+    store.annotate(id, ownerId, { id: mark, version: 1, shape: null });
+    expect(store.sendMessage(id, ownerId, draft).sequence).toBe(sent.sequence);
+    expect(() => store.sendMessage(id, ownerId, { ...draft, text: 'Different' })).toThrow('already sent');
+    store.acknowledge(id, sam.id, sent.sequence);
+    store.acknowledge(id, sam.id, sent.sequence);
+    store.close();
+    store = new IncidentStore(path);
+    const late = store.join(id, 'Late');
+    expect(store.messages(id, late.id)).toMatchObject([{ text: 'Evacuate', emergency: true,
+      location: { annotation: { ...shape, version: 1 } }, recipients: [sam.id], acknowledgements: [{ actorId: sam.id }] }]);
+    expect(store.attachment(id, sam.id, sent.sequence)?.toString()).toBe('East');
+    expect(() => store.acknowledge(id, late.id, sent.sequence)).toThrow();
+    expect(store.history(id).filter(e => e.data.type.startsWith('chat.'))).toHaveLength(2);
+  });
+
+  it('rejects invalid recipients, stale references, empty messages and disguised files without saving', () => {
+    const { id, ownerId } = store.create('Site', 'Owner');
+    const other = store.create('Other', 'Owner');
+    const guest = store.join(id, 'Sam');
+    const draft = { requestId: 'c'.repeat(64), text: 'Hi', emergency: false, recipients: [guest.id] };
+    for (const patch of [
+      { recipients: [] }, { recipients: [other.ownerId] }, { text: '  ' }, { emergency: true },
+      { context: { kind: 'drone' as const } },
+      { file: { name: 'photo.jpg', type: 'image/jpeg' as const, base64: 'SGk=' } },
+    ]) expect(() => store.sendMessage(id, ownerId, { ...draft, ...patch })).toThrow();
+    store.leave(id, guest.id);
+    expect(() => store.sendMessage(id, ownerId, draft)).toThrow();
+    expect(store.messages(id, ownerId)).toEqual([]);
+  });
+
   it('keeps actor identity, sequence and dynamic telemetry across restarts', () => {
     const incident = store.create('Warehouse', 'Owner');
     const { id } = incident;

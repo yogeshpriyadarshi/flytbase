@@ -79,6 +79,8 @@ export function createApp(opts: AppOptions) {
   });
 
   app.use(cors({ origin: opts.corsOrigin.includes('*') ? '*' : opts.corsOrigin }));
+  // Allow one base64-encoded 5 MiB attachment on message submissions only.
+  app.post('/api/incidents/:id/messages', express.json({ limit: '7mb' }));
   app.use(express.json());
   app.use((req, _res, next) => {
     if (req.method !== 'GET') console.log(`[backend] ${req.method} ${req.path} from ${req.ip} ua=${(req.get('user-agent') ?? '').slice(0, 40)} ref=${req.get('referer') ?? '-'}`);

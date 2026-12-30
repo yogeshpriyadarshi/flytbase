@@ -1,0 +1,37 @@
+.live-room .chat-tabs,.live-room .chat-actions,.live-room .chat-meta,.live-room .emergency-banner {
+  display:flex; align-items:center; justify-content:space-between; gap:6px;
+}
+.live-room .chat-tabs {padding:4px; border-radius:12px; background:#edf2fa; margin-bottom:16px}
+.live-room .chat-tabs button {flex:1; padding:9px 4px; font-size:13px; border:0; background:transparent}
+.live-room .chat-tabs button[aria-pressed=true] {background:white; color:#194dc5; box-shadow:0 1px 4px #1c376322}
+.live-room .chat,.live-room .snapshot,.live-room .emergency-banner {overflow-wrap:anywhere}
+.live-room .chat-log {height:clamp(190px,32vh,480px); overflow:auto; padding-right:4px; font-size:14px}
+.live-room .chat article {padding:11px 13px; background:#f2f5f9; border-radius:12px; margin-bottom:9px}
+.live-room .chat article.mine {background:#eaf1ff}
+.live-room .chat article.urgent,.live-room .emergency-banner {background:#ffebed; color:#961630; border-left:4px solid #bb2338}
+.live-room .chat-meta time,.live-room .chat-to,.live-room .chat details,.live-room .chat article span {font-size:12px; color:#465c78}
+.live-room .chat p {white-space:pre-wrap; margin:6px 0; color:inherit}
+.live-room .chat summary {cursor:pointer; font-weight:600; margin-top:6px}
+.live-room .chat button,.live-room .emergency-banner button {font-size:13px; padding:8px 10px; white-space:normal}
+.live-room .chat a,.live-room .chat .context-link {color:#1649ad}
+.live-room .chat article button {margin-top:6px}
+.live-room .chat img {display:block; max-width:100%; max-height:280px; margin:8px 0}
+.live-room .chat form {padding:12px 0 0; border-top:1px solid #dae2ee}
+.live-room .chat fieldset {display:grid; gap:8px; grid-template-columns:minmax(0,1fr); min-width:0; padding:0; margin:0; border:0}
+.live-room .chat select,.live-room .chat textarea {width:100%; border:1px solid #bccbdf; background:white; color:#12233c; padding:9px; border-radius:8px; font:inherit; font-size:14px; resize:vertical}
+.live-room .chat input[hidden] {display:none}
+.live-room .chat .recipients {max-height:120px; overflow:auto}
+.live-room .recipients label {display:flex; gap:8px; align-items:center; padding:5px; margin:0; font-weight:500}
+.live-room .recipients input {margin:0; width:18px; height:18px; flex:none}
+.live-room .chat-actions button:last-child {flex:1}
+.live-room .chat [role=alert] {color:#ac1a32}
+.live-room .emergency-banner {padding:14px 22px; max-height:30vh; overflow:auto}
+.live-room .emergency-banner button {background:#ac1a32;color:white;border:none;flex:none}
+.live-room .snapshot {background:#ffe6f6; color:#81215a; font-size:13px}
+@media(max-width:880px) {
+  .live-room .emergency-banner {position:fixed; inset:8px 8px auto; z-index:20; border-radius:10px; box-shadow:0 6px 18px #0a192b33}
+  .live-room .chat select,.live-room .chat textarea {font-size:16px}
+  .live-room .chat button,.live-room .chat-tabs button {min-height:42px}
+  .live-room .chat-log {height:35vh}
+  .live-room .chat-actions,.live-room .emergency-banner {flex-wrap:wrap}
+}
