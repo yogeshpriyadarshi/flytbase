@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import type { LocatedParticipant, RoomDrone } from '@cockpit/protocol';
+import type { Annotation, LocatedParticipant, RoomDrone } from '@cockpit/protocol';
 import { afterEach, afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import { io as ioc, type Socket } from 'socket.io-client';
@@ -177,6 +177,36 @@ describe('live incident rooms', () => {
     await expect(connect({ id: a.id, token: a.token }, '/incidents')).rejects.toThrow('ended');
     expect(foreign).toHaveLength(0);
     expect(outsider.connected).toBe(true);
+  });
+
+  it('shares marks only with the incident, including late join, reconnect and removal', async () => {
+    const a = await create();
+    const b = await create();
+    const owner = open(a.id, a.token);
+    const outsider = open(b.id, b.token);
+    await Promise.all([next(owner), next(outsider)]);
+    const leaked: unknown[] = [];
+    outsider.on('annotations', data => leaked.push(data));
+    const change = { id: secret(), version: 0, shape: { kind: 'pin', label: 'Access',
+      points: [{ latitude: 18.561, longitude: 73.695 }] } };
+    expect(await owner.emitWithAck('annotate', change)).toEqual({ ok: true });
+    const guestToken = secret();
+    await request(app.app).post('/api/incidents/' + a.id + '/join').set('Authorization', 'Bearer ' + guestToken)
+      .send({ name: 'Sam', invitation: a.invitation }).expect(201);
+    const guest = open(a.id, guestToken);
+    expect(await next<Annotation[]>(guest, 'annotations')).toMatchObject([{ ...change.shape, version: 1 }]);
+    const changed = next<Annotation[]>(guest, 'annotations');
+    const edit = { ...change, shape: { ...change.shape, label: 'Closed' }, version: 1 };
+    expect(await owner.emitWithAck('annotate', edit)).toEqual({ ok: true });
+    expect(await changed).toMatchObject([{ label: 'Closed', version: 2 }]);
+    guest.close();
+    const again = open(a.id, guestToken);
+    expect(await next<Annotation[]>(again, 'annotations')).toMatchObject([{ label: 'Closed', version: 2 }]);
+    const removed = next<Annotation[]>(again, 'annotations');
+    expect(await owner.emitWithAck('annotate', { id: change.id, version: 2, shape: null })).toEqual({ ok: true });
+    expect(await removed).toEqual([]);
+    expect(leaked).toHaveLength(0);
+    expect(app.incidents.annotations(b.id)).toEqual([]);
   });
 
   it('passes only the designated drone position, ignoring older simulator messages', async () => {

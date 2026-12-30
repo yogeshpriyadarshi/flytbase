@@ -28,6 +28,17 @@ Disconnect one window to see its last known location in the other. Reconnect
 to restore the roster and pins. Choosing **Leave room** removes the pin and
 marks the member as having left. Closing the incident revokes all live sessions.
 
+To share a mark, choose **Pin**, **Line**, **Area**, or **Restricted zone** and
+select points on the map. Give the mark a label and choose **Share on map**.
+Lines need two or more points. Areas and restricted zones need at least three
+corners and close automatically. White draft outlines are private. Red zones
+indicate no entry and do not control drone flight.
+
+Select a label under **Shared map** to center the view. The creator and incident
+owner can edit or remove a mark. Use **Undo** to remove the last point or
+**Redraw** to replace the boundary. If someone else saves a newer revision,
+cancel your draft and edit the latest version.
+
 The original simulator,
 control API and cockpit are local development tools with unrestricted access.
 Keep this stack local.

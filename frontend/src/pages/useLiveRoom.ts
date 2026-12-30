@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { io, type Socket } from 'socket.io-client';
-import type { IncidentRoom, LocatedParticipant, MapPoint, RoomDrone } from '@cockpit/protocol';
+import type { Annotation, AnnotationChange, AnnotationResult, IncidentRoom, LocatedParticipant, MapPoint, RoomDrone } from '@cockpit/protocol';
 import { config } from '../config';
 import { AccessError, requestRoom } from '../api/incidents';
 
@@ -9,6 +9,7 @@ type Status = 'open' | 'ended' | 'denied' | 'left';
 export function useLiveRoom(id: string, token: string, ownerLeft: boolean) {
   const [room, setRoom] = useState<IncidentRoom>();
   const [status, setStatus] = useState<Status>('open');
+  const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const [members, setMembers] = useState<LocatedParticipant[]>([]);
   const [drone, setDrone] = useState<RoomDrone | null>(null);
   const [offline, setOffline] = useState(true);
@@ -47,6 +48,7 @@ export function useLiveRoom(id: string, token: string, ownerLeft: boolean) {
       setOffline(false);
     });
     socket.on('drone', setDrone);
+    socket.on('annotations', setAnnotations);
     socket.on('revoked', revoke);
     socket.on('disconnect', () => {
       setOffline(true);
@@ -91,5 +93,15 @@ export function useLiveRoom(id: string, token: string, ownerLeft: boolean) {
       return false;
     }
   }
-  return { room, members, status, setStatus, drone, offline, now, move };
+  async function annotate(change: AnnotationChange): Promise<AnnotationResult> {
+    const socket = connection.current;
+    if (!socket?.connected || offline) return { ok: false, error: 'Reconnect before sharing changes.' };
+    try {
+      return await socket.timeout(5000).emitWithAck('annotate', change);
+    } catch {
+      return { ok: false, error: 'Update unconfirmed. Check the shared map before retrying.' };
+    }
+  }
+
+  return { room, annotations, annotate, members, status, setStatus, drone, offline, now, move };
 }

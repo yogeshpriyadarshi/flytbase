@@ -1,8 +1,9 @@
 import { lazy, Suspense, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 import type { ResponseMarker } from '../components/ResponseMap';
-import type { MapPoint } from '@cockpit/protocol';
+import type { Annotation, AnnotationChange, MapPoint } from '@cockpit/protocol';
 import { AccessError, newSecret, requestRoom } from '../api/incidents';
+import { addVertex, AnnotationList, DrawingTools, type Draft } from './Annotations';
 import { useLiveRoom } from './useLiveRoom';
 import './incidents.css';
 
@@ -116,7 +117,11 @@ export function Room() {
   const [action, setAction] = useState<'leave' | 'end'>();
   const [busy, setBusy] = useState(false);
   const [ownerLeft, setOwnerLeft] = useState(() => sessionStorage.getItem(key(id) + ':left') === 'yes');
-  const { room, members, status, setStatus, offline, now, drone, move } = useLiveRoom(id, token, ownerLeft);
+  const { room, members, status, setStatus, offline, now, drone, move, annotations, annotate } = useLiveRoom(id, token, ownerLeft);
+  const [draft, setDraft] = useState<Draft>();
+  const [saving, setSaving] = useState(false);
+  const [zoomTo, setZoomTo] = useState<Annotation>();
+  const mapArea = useRef<HTMLDivElement>(null);
   const [moving, setMoving] = useState(false);
   const [focus, setFocus] = useState<MapPoint>();
   const owner = !!room?.invitation || ownerLeft;
@@ -174,7 +179,27 @@ export function Room() {
   });
   if (drone) markers.push({ id: 'drone-1', ...drone,
     label: droneOld ? 'Drone 1 · Last known' : 'Drone 1', color: droneOld ? '#79889b' : '#eb7322' });
+  function changeDraft(next?: Draft) {
+    setError('');
+    setDraft(next);
+  }
+  function locateMark(item: Annotation) {
+    setZoomTo({ ...item });
+    mapArea.current?.scrollIntoView({ block: 'nearest' });
+  }
+  async function save(change: AnnotationChange) {
+    if (saving) return;
+    setSaving(true);
+    const result = await annotate(change);
+    setSaving(false);
+    if (!result.ok) setError(result.error);
+    else changeDraft();
+  }
   async function place(point: MapPoint) {
+    if (draft) {
+      if (!saving) changeDraft(addVertex(draft, point));
+      return;
+    }
     setMoving(false);
     setError('');
     if (!await move(point)) setError('Position update unconfirmed. Check your connection and try again.');
@@ -188,14 +213,16 @@ export function Room() {
       <footer>{button('leave')}{owner && button('end')}</footer>
     </div>
     <div className="workspace">
-      <div className="map-area">
-        <div className="map-bar"><strong>{moving && !offline ? 'Select your position on the map' : 'Simulated positions'}</strong>
+      <div className="map-area" ref={mapArea}>
+        {!draft && <div className="map-bar"><strong>{moving && !offline ? 'Select your position on the map' : 'Simulated positions'}</strong>
           <button className="primary" disabled={offline} aria-pressed={moving} onClick={() => setMoving(!moving)}>
             {moving ? 'Cancel move' : 'Move my pin'}
-          </button></div>
+          </button></div>}
+        {!moving && <DrawingTools draft={draft} setDraft={changeDraft} disabled={offline} busy={saving} save={save}/>}
         {error && <p role="alert">{error}</p>}
         <Suspense fallback={<div className="no-map">Loading map…</div>}>
-          <ResponseMap markers={markers} focus={focus} moving={moving && !offline} onMove={place}/>
+          <ResponseMap markers={markers} focus={focus} annotations={annotations} draft={draft} zoomTo={zoomTo}
+            moving={(moving || !!draft) && !offline && !saving} onMove={place}/>
         </Suspense>
         <button className="drone-row" disabled={!drone} onClick={() => drone && setFocus({ ...drone })}>
           Drone 1 · {!drone ? 'Unavailable' : (droneOld ? 'Last known · ' : '') + coords(drone) + ' · ' + Math.round(drone.height) + ' m'}
@@ -203,6 +230,9 @@ export function Room() {
       </div>
       <aside>
         {room.invitation && <Invitation url={location.origin + '/join/' + id + '#' + room.invitation}/>}
+        <AnnotationList items={annotations} members={members} selfId={room.selfId} owner={owner}
+          disabled={offline || moving || !!draft || saving} locate={locateMark} edit={changeDraft}
+          remove={item => save({ id: item.id, version: item.version, shape: null })}/>
         <h2>Participants · {current.length} in room</h2>
         <ul>{members.map(p => {
           const left = p.leftAt !== null;

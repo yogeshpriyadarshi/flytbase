@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import * as Cesium from 'cesium';
-import { SIM_SITE, type MapPoint } from '@cockpit/protocol';
+import { SIM_SITE, type Annotation, type Shape, type MapPoint } from '@cockpit/protocol';
+import { draw, positions } from './mapShapes';
 import { setView, tuneScene, viewerOptions } from './CesiumMap';
 
 export interface ResponseMarker extends MapPoint {
@@ -11,6 +12,9 @@ export interface ResponseMarker extends MapPoint {
 
 interface Props {
   markers: ResponseMarker[];
+  annotations: Annotation[];
+  draft?: Shape;
+  zoomTo?: Annotation;
   focus?: MapPoint;
   moving: boolean;
   onMove: (where: MapPoint) => void;
@@ -23,7 +27,7 @@ function center(viewer: Cesium.Viewer, target: MapPoint) {
   });
 }
 
-export function ResponseMap({ markers, focus, moving, onMove }: Props) {
+export function ResponseMap({ markers, annotations, draft, zoomTo, focus, moving, onMove }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const previous = useRef(new Map<string, ResponseMarker>());
   const viewer = useRef<Cesium.Viewer>();
@@ -63,6 +67,7 @@ export function ResponseMap({ markers, focus, moving, onMove }: Props) {
     if (!map) return;
     const ids = new Set(markers.map(m => m.id));
     for (const entity of map.entities.values.slice()) {
+      if (entity.id.startsWith('mark:')) continue;
       if (!ids.has(entity.id)) {
         map.entities.remove(entity);
         previous.current.delete(entity.id);
@@ -86,6 +91,39 @@ export function ResponseMap({ markers, focus, moving, onMove }: Props) {
     }
     map.scene.requestRender();
   }, [markers]);
+
+  useEffect(() => {
+    const map = viewer.current;
+    if (!map) return;
+    for (const mark of annotations) draw(map.entities, 'mark:' + mark.id, mark);
+    map.scene.requestRender();
+    return () => {
+      if (!map.isDestroyed()) annotations.forEach(a => map.entities.removeById('mark:' + a.id));
+    };
+  }, [annotations]);
+
+  useEffect(() => {
+    const map = viewer.current;
+    if (!map || !draft) return;
+    draw(map.entities, 'mark:draft', draft, true);
+    map.scene.requestRender();
+    return () => {
+      if (map.isDestroyed()) return;
+      for (const entity of map.entities.values.slice()) {
+        if (entity.id.startsWith('mark:draft')) map.entities.remove(entity);
+      }
+      map.scene.requestRender();
+    };
+  }, [draft]);
+
+  useEffect(() => {
+    const map = viewer.current;
+    if (!map || !zoomTo) return;
+    const sphere = Cesium.BoundingSphere.fromPoints(positions(zoomTo));
+    map.camera.flyToBoundingSphere(sphere, {
+      duration: 0.5, offset: new Cesium.HeadingPitchRange(0, -Math.PI / 2, Math.max(450, sphere.radius * 4)),
+    });
+  }, [zoomTo]);
 
   useEffect(() => {
     if (viewer.current && focus) center(viewer.current, focus);

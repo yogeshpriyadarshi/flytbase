@@ -115,3 +115,16 @@ have their own lifecycle events.
 A reconnect receives a fresh roster. Delayed drone samples older than the most
 recent delivery are ignored. Positions and lifecycle events survive restarts.
 Presence is tracked by the in-process Socket.IO adapter for a single backend.
+
+### Shared annotations
+
+The server sends an `annotations` snapshot when a member connects and broadcasts
+a new snapshot only to that incident after a successful write. Clients send
+`annotate` with an acknowledgement callback and an `AnnotationChange` as defined
+in the protocol package. Each creation uses a fresh random ID and version zero.
+Updates and removals require the current revision and creator or owner access.
+
+SQLite records each revision and actor in the immutable incident log. The latest
+revision per ID determines the current map. A deletion stays in history and
+prevents an old command from recreating that mark. Boundaries are checked in
+local longitude and latitude coordinates, appropriate for the simulated site.

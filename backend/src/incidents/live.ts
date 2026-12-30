@@ -1,6 +1,6 @@
 import type { Server } from 'socket.io';
 import { DEVICES_TOPIC, SIM_SITE, topic } from '@cockpit/protocol';
-import type { DeviceInfo, GlobalPositionPayload, LocatedParticipant, MapPoint, PublishMessage, RoomDrone } from '@cockpit/protocol';
+import type { AnnotationChange, AnnotationResult, DeviceInfo, GlobalPositionPayload, LocatedParticipant, MapPoint, PublishMessage, RoomDrone } from '@cockpit/protocol';
 import { hash } from './router.js';
 import type { IncidentStore } from './store.js';
 
@@ -53,8 +53,21 @@ export function attachIncidentRooms(io: Server, store: IncidentStore, org: strin
           longitude: SIM_SITE.longitude + radius * Math.sin(angle) });
       }
     }
+    socket.emit('annotations', store.annotations(id));
     socket.emit('drone', drone);
     refresh(id);
+
+    socket.on('annotate', (change: AnnotationChange, ack?: (result: AnnotationResult) => void) => {
+      if (typeof ack !== 'function') return;
+      try {
+        const result = store.annotate(id, actorId, change);
+        if (result.ok) ns.to(room(id)).emit('annotations', store.annotations(id));
+        ack(result);
+      } catch (error) {
+        console.error('Failed to update incident map', error);
+        ack({ ok: false, error: 'Map update could not be confirmed.' });
+      }
+    });
 
     socket.on('move', (point: MapPoint, ack?: (ok: boolean) => void) => {
       const reply = (ok: boolean) => { if (typeof ack === 'function') ack(ok); };

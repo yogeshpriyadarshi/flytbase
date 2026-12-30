@@ -1,6 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import type { ComponentProps } from 'react';
+import type { ResponseMap } from '../components/ResponseMap';
 import { Entry, Room } from './Incidents';
 
 const feed = vi.hoisted(() => {
@@ -11,14 +13,21 @@ const feed = vi.hoisted(() => {
     on: (event: string, handler: (value?: unknown) => void) => handlers.set(event, handler),
     send: (event: string, value?: unknown) => handlers.get(event)?.(value),
     removeAllListeners: () => handlers.clear(),
+    timeout: () => ({ emitWithAck: feed.submit }),
+    submit: vi.fn(),
     connect: vi.fn(),
     disconnect: vi.fn(),
   };
 });
 vi.mock('socket.io-client', () => ({ io: () => feed }));
 vi.mock('../components/ResponseMap', () => ({
-  ResponseMap: ({ markers }: { markers: { label: string }[] }) =>
-    <div data-testid="map">{markers.map(m => m.label).join(', ')}</div>,
+  ResponseMap: ({ markers, onMove, moving, draft, annotations }: ComponentProps<typeof ResponseMap>) =>
+    <div data-testid="map">{markers.map(m => m.label).join(', ')}
+      {annotations.map(a => <span key={a.id}>{a.label}</span>)}
+      <button disabled={!moving} onClick={() => onMove({ latitude: 18 + (draft?.points.length ?? 0), longitude: 73 })}>
+        Pick position
+      </button>
+    </div>,
 }));
 
 const invitation = 'f'.repeat(64);
@@ -101,4 +110,37 @@ it('marks positions as historical while offline, retries a server kick and repla
   } finally {
     vi.useRealTimers();
   }
+});
+
+
+it('keeps drafts private, supports undo, and waits for a server snapshot before displaying a shared pin', async () => {
+  sessionStorage.setItem('incident:abc', 'a'.repeat(64));
+  openEntry('/room/abc', true);
+  await screen.findByText('Alex (you)');
+  act(() => feed.send('roster', [{ id: 'a', name: 'Alex', online: true, leftAt: null }]));
+  fireEvent.click(screen.getByText('Pin'));
+  fireEvent.change(screen.getByLabelText('Map label'), { target: { value: 'Gate' } });
+  expect(screen.getByText('Share on map')).toBeDisabled();
+  const pick = await screen.findByText('Pick position');
+  fireEvent.click(pick);
+  fireEvent.click(screen.getByText('Undo'));
+  expect(screen.getByText('Share on map')).toBeDisabled();
+  fireEvent.click(pick);
+  expect(feed.submit).not.toHaveBeenCalled();
+  feed.submit.mockResolvedValueOnce({ ok: true });
+  fireEvent.click(screen.getByText('Share on map'));
+  await screen.findByText('Pin');
+  const [event, change] = feed.submit.mock.calls[0];
+  expect(event).toBe('annotate');
+  expect(change.shape).toEqual({ kind: 'pin', label: 'Gate', points: [{ latitude: 18, longitude: 73 }] });
+  expect(screen.getByTestId('map')).not.toHaveTextContent('Gate');
+  act(() => feed.send('annotations', [{ ...change.shape, id: change.id, creatorId: 'a', version: 1 }]));
+  expect(screen.getByTestId('map')).toHaveTextContent('Gate');
+  fireEvent.click(screen.getByText('Remove'));
+  expect(feed.submit).toHaveBeenCalledTimes(1);
+  feed.submit.mockResolvedValueOnce({ ok: true });
+  fireEvent.click(screen.getByText('Remove for everyone'));
+  expect(feed.submit).toHaveBeenLastCalledWith('annotate', { id: change.id, version: 1, shape: null });
+  await act(async () => feed.send('annotations', []));
+  expect(screen.getByTestId('map')).not.toHaveTextContent('Gate');
 });

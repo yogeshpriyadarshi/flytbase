@@ -83,4 +83,49 @@ describe('incident storage', () => {
       db.close();
     }
   });
+  it('keeps revisions, rejects stale or unauthorized writes and preserves removal after restart', () => {
+    const { id, ownerId } = store.create('Search', 'Owner');
+    const guest = store.join(id, 'Sam');
+    const other = store.join(id, 'Alex');
+    const mark = 'f'.repeat(64);
+    const shape = { kind: 'line' as const, label: 'Access', points: [
+      { latitude: 18, longitude: 73 }, { latitude: 18.001, longitude: 73.001 },
+    ] };
+    const change = { id: mark, version: 0, shape };
+    expect(store.annotate(id, guest.id, change)).toEqual({ ok: true });
+    expect(store.annotate(id, guest.id, change).ok).toBe(false);
+    expect(store.annotate(id, other.id, { ...change, version: 1, shape: null }).ok).toBe(false);
+    const updated = { ...shape, label: 'South access', points: [...shape.points, { latitude: 18.002, longitude: 73 }] };
+    expect(store.annotate(id, ownerId, { ...change, version: 1, shape: updated }).ok).toBe(true);
+    expect(store.annotate(id, guest.id, { ...change, version: 1 }).ok).toBe(false);
+    store.close();
+    store = new IncidentStore(path);
+    expect(store.annotations(id)).toMatchObject([{ ...updated, version: 2, creatorId: guest.id, updatedBy: ownerId }]);
+    expect(store.annotate(id, guest.id, { id: mark, version: 2, shape: null }).ok).toBe(true);
+    store.close();
+    store = new IncidentStore(path);
+    expect(store.annotations(id)).toEqual([]);
+    expect(store.annotate(id, guest.id, change).ok).toBe(false);
+    expect(store.history(id).slice(-3).map(e => e.data.type)).toEqual([
+      'annotation.created', 'annotation.updated', 'annotation.deleted',
+    ]);
+    store.end(id, ownerId);
+    expect(() => store.annotate(id, ownerId, change)).toThrow('closed');
+  });
+
+  it('rejects invalid geometry before recording any revision', () => {
+    const { id, ownerId } = store.create('Site', 'Owner');
+    const a = { latitude: 0, longitude: 0 };
+    const b = { latitude: 1, longitude: 1 };
+    const c = { latitude: 0, longitude: 1 };
+    const d = { latitude: 1, longitude: 0 };
+    for (const points of [[a,b], [a,b,a], [a,b,c,d], [a,b,{ latitude: 2, longitude: 2 }],
+      [a,b,{ latitude: 100, longitude: 1 }], [a,b,{ latitude: NaN, longitude: 0 }]]) {
+      expect(store.annotate(id, ownerId, { id: 'a'.repeat(64), version: 0,
+        shape: { kind: 'area', label: 'Search', points } }).ok).toBe(false);
+    }
+    expect(store.history(id)).toHaveLength(2);
+    expect(store.annotate(id, ownerId, { id: 'a'.repeat(64), version: 0,
+      shape: { kind: 'area', label: 'Search', points: [a,c,b,d] } }).ok).toBe(true);
+  });
 });

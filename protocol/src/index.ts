@@ -243,6 +243,7 @@ export type IncidentActivity =
 
 export type IncidentEventData =
   | IncidentActivity
+  | { type: 'annotation.created' | 'annotation.updated' | 'annotation.deleted'; actorId: string; annotation: Annotation }
   | { type: 'incident.started' | 'participant.joined'; actorId: string; name: string }
   | { type: 'incident.ended' | 'participant.left'; actorId: string };
 
@@ -276,3 +277,30 @@ export interface RoomDrone extends MapPoint {
 }
 
 export const SIM_SITE: MapPoint = { latitude: 18.5613, longitude: 73.6944 };
+
+export const annotationKinds = ['pin', 'line', 'area', 'restricted'] as const;
+export type AnnotationKind = typeof annotationKinds[number];
+export const vertexLimit = 64;
+export const minimumVertices: Record<AnnotationKind, number> = { pin: 1, line: 2, area: 3, restricted: 3 };
+
+export interface Shape {
+  kind: AnnotationKind;
+  label: string;
+  points: MapPoint[];
+}
+
+export interface Annotation extends Shape {
+  id: string;
+  version: number;
+  creatorId: string;
+  updatedBy: string;
+  updatedAt: number;
+}
+
+export interface AnnotationChange {
+  id: string;
+  version: number; // zero creates a new shape
+  shape: Shape | null; // null removes the current revision
+}
+
+export type AnnotationResult = { ok: true } | { ok: false; error: string };

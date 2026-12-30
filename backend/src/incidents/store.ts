@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import Database from 'better-sqlite3';
-import type { Incident, IncidentActivity, IncidentEvent, IncidentEventData, Participant } from '@cockpit/protocol';
+import type { Annotation, AnnotationChange, AnnotationResult, Incident, IncidentActivity, IncidentEvent, IncidentEventData, Participant } from '@cockpit/protocol';
+import { validateChange } from './annotations.js';
 import { accessSchema, schema } from './schema.js';
 
 export class IncidentStore {
@@ -137,6 +138,47 @@ export class IncidentStore {
     return this.db.transaction(() => {
       this.active(id);
       return this.record(id, activity);
+    }).immediate();
+  }
+
+  // The immutable event log is also the source of truth for map revisions.
+  private latestShapes(id: string) {
+    return this.db.prepare<[string], { data: string }>(`
+      SELECT data FROM (
+        SELECT data, row_number() OVER (
+          PARTITION BY json_extract(data, '$.annotation.id') ORDER BY sequence DESC
+        ) AS rank, sequence
+        FROM incident_events WHERE incidentId = ? AND json_extract(data, '$.type') LIKE 'annotation.%'
+      ) WHERE rank = 1 ORDER BY sequence DESC
+    `).all(id).map(row => JSON.parse(row.data) as { type: string; annotation: Annotation });
+  }
+
+  annotations(id: string): Annotation[] {
+    return this.latestShapes(id).filter(e => e.type !== 'annotation.deleted').map(e => e.annotation);
+  }
+
+  annotate(id: string, actorId: string, change: AnnotationChange): AnnotationResult {
+    const invalid = validateChange(change);
+    if (invalid) return { ok: false, error: invalid };
+    return this.db.transaction((): AnnotationResult => {
+      const incident = this.active(id);
+      const previous = this.latestShapes(id).find(e => e.annotation.id === change.id);
+      const old = previous?.annotation;
+      if (previous?.type === 'annotation.deleted' || (old?.version ?? 0) !== change.version) {
+        return { ok: false, error: 'The map changed. Cancel and reopen the latest version.' };
+      }
+      if (old && old.creatorId !== actorId && incident.ownerId !== actorId) {
+        return { ok: false, error: 'Only the creator or incident owner can change this mark.' };
+      }
+      const shape = change.shape ?? old!;
+      const annotation: Annotation = {
+        id: change.id, version: change.version + 1, creatorId: old?.creatorId ?? actorId,
+        updatedBy: actorId, updatedAt: Date.now(), label: shape.label.trim(), kind: shape.kind,
+        points: shape.points.map(({ latitude, longitude }) => ({ latitude, longitude })),
+      };
+      const type = !change.shape ? 'annotation.deleted' : old ? 'annotation.updated' : 'annotation.created';
+      this.record(id, { type, actorId, annotation }, annotation.updatedAt);
+      return { ok: true };
     }).immediate();
   }
 
