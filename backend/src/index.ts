@@ -2,6 +2,7 @@ import { config } from './config.js';
 import { createApp } from './app.js';
 
 const { httpServer, sim, video } = createApp({
+  incidentDbPath: process.env.INCIDENT_DB_PATH || 'data/incidents.sqlite',
   simSharedSecret: config.simSharedSecret,
   simUrl: config.simUrl,
   corsOrigin: config.corsOrigin,

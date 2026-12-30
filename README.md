@@ -177,7 +177,7 @@ Each folder has its own README with more detail.
 | Badge says `socket disconnected` | Backend not up yet. `curl localhost:4000/api/health`. |
 | Port 4010 or 4000 already in use | Change `ports:` in `docker-compose.yml` and `API_URL` in `.env`. |
 | Changes not showing up | Use `docker compose watch`, not `up`. Or rebuild that service: `docker compose up --build -d frontend`. |
-| Everything is weird | `docker compose down && docker compose up --build`. Nothing persists between restarts. |
+| Everything is weird | `docker compose down && docker compose up --build`. Simulator state resets. Incident records persist in the incident-data volume. |
 
 ## Running without Docker
 

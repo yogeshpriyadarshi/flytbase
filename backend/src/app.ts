@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import cors from 'cors';
 import express from 'express';
 import type { Command, CommandAck } from '@cockpit/protocol';
+import { IncidentStore } from './incidents/store.js';
 import { controlRouter } from './control/router.js';
 import { FaultController } from './control/faults.js';
 import { SimClient } from './control/sim-client.js';
@@ -12,6 +13,7 @@ import { RetainedStore } from './socket/retained.js';
 import { attachSocket } from './socket/server.js';
 
 export interface AppOptions {
+  incidentDbPath?: string;
   simSharedSecret: string;
   simUrl: string;
   corsOrigin: string[];
@@ -27,6 +29,8 @@ const publicDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
 export function createApp(opts: AppOptions) {
   const app = express();
   const httpServer = createServer(app);
+  const incidents = new IncidentStore(opts.incidentDbPath ?? ':memory:');
+  httpServer.once('close', () => incidents.close());
   const retained = new RetainedStore();
   const sim = new SimClient(opts.simUrl);
   const startedAt = Date.now();
@@ -97,5 +101,5 @@ export function createApp(opts: AppOptions) {
   app.use('/dashboard', express.static(publicDir));
   app.get('/', (_req, res) => res.redirect('/dashboard'));
 
-  return { app, httpServer, io: hub.io, publish: hub.publish, sim, video, retained, faults };
+  return { app, incidents, httpServer, io: hub.io, publish: hub.publish, sim, video, retained, faults };
 }

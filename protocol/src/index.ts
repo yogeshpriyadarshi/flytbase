@@ -217,3 +217,38 @@ export interface ActiveFault {
   until: number | null;
   value?: number;
 }
+
+// Incident timestamps are Unix milliseconds. Sequence is local to one incident.
+export interface Incident {
+  id: string;
+  name: string;
+  ownerId: string;
+  startedAt: number;
+  endedAt: number | null;
+}
+
+export interface Participant {
+  incidentId: string;
+  id: string;
+  name: string;
+  joinedAt: number;
+  leftAt: number | null;
+}
+
+export type IncidentActivity =
+  | { type: 'participant.connected' | 'participant.disconnected'; actorId: string }
+  | { type: 'participant.location'; actorId: string; latitude: number; longitude: number }
+  | { type: 'drone.telemetry'; actorId: null; deviceId: string; fields: Record<string, unknown> }
+  | { type: 'simulator.event'; actorId: null; description: string };
+
+export type IncidentEventData =
+  | IncidentActivity
+  | { type: 'incident.started' | 'participant.joined'; actorId: string; name: string }
+  | { type: 'incident.ended' | 'participant.left'; actorId: string };
+
+export interface IncidentEvent {
+  incidentId: string;
+  sequence: number;
+  recordedAt: number;
+  data: IncidentEventData;
+}

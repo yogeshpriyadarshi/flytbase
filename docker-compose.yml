@@ -17,7 +17,10 @@ services:
       dockerfile: backend/Dockerfile
     ports:
       - "4000:4000"
+    volumes:
+      - incident-data:/data
     environment:
+      INCIDENT_DB_PATH: /data/incidents.sqlite
       PORT: "4000"
       SIM_SHARED_SECRET: ${SIM_SHARED_SECRET:-sim-secret}
       SIM_URL: http://simulator:4100
@@ -83,3 +86,6 @@ services:
       MAP_TERRAIN: ${MAP_TERRAIN:-world}
       CESIUM_ION_TOKEN: ${CESIUM_ION_TOKEN:-}
     restart: unless-stopped
+
+volumes:
+  incident-data:

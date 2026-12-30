@@ -59,3 +59,21 @@ npm run test -w backend      # vitest, tests in tests/
 - **New retained topic**: publish through `publish(topic, payload)` from `server.ts`; retention is automatic unless the topic ends in `/alerts`.
 
 The full route table and fault table are in the root README.
+
+## Incident storage
+
+The backend entry point opens SQLite at `data/incidents.sqlite` relative to its working directory.
+Set `INCIDENT_DB_PATH` to override it. Compose mounts the named volume `incident-data`
+at `/data`. Rebuild the backend after installing this change. Removing that volume deletes the records.
+Tests using `createApp` without a path get an isolated in-memory database.
+
+`app.incidents` is an internal store. Its IDs identify records and do not authenticate callers.
+Resolve the caller's identity and check incident access before exposing any operations to clients.
+The owner can close the incident after leaving the room. Closing marks remaining participants
+as having left and blocks subsequent writes.
+
+Each lifecycle operation writes the current state and events in one SQLite transaction.
+Use `history(id, lastSequence)` to read subsequent events in order. Sequence numbers start at
+one for each incident, even if multiple events share a millisecond timestamp. Activity
+recording requires an explicit `append` call after associating the source with an incident.
+The global simulator feed is not automatically copied into incidents.

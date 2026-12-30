@@ -1,0 +1,127 @@
+import { randomUUID } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import Database from 'better-sqlite3';
+import type { Incident, IncidentActivity, IncidentEvent, IncidentEventData, Participant } from '@cockpit/protocol';
+import { schema } from './schema.js';
+
+export class IncidentStore {
+  private readonly db: Database.Database;
+
+  constructor(path: string) {
+    if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
+    const db = this.db = new Database(path);
+    try {
+      db.pragma('foreign_keys = ON');
+      db.pragma('journal_mode = WAL');
+      db.transaction(() => {
+        const version = db.pragma('user_version', { simple: true });
+        if (version === 0) db.exec(schema);
+        else if (version !== 1) throw new Error('Unsupported incident database version');
+      }).immediate();
+    } catch (error) {
+      db.close();
+      throw error;
+    }
+  }
+
+  close() {
+    this.db.close();
+  }
+
+  get(id: string): Incident | undefined {
+    return this.db.prepare<[string], Incident>('SELECT * FROM incidents WHERE id = ?').get(id);
+  }
+
+  participants(id: string): Participant[] {
+    return this.db.prepare<[string], Participant>(
+      'SELECT * FROM participants WHERE incidentId = ? ORDER BY joinedAt, rowid'
+    ).all(id);
+  }
+
+  history(id: string, after = 0): IncidentEvent[] {
+    type Row = Omit<IncidentEvent, 'data'> & { data: string };
+    return this.db.prepare<[string, number], Row>(`
+      SELECT incidentId, sequence, recordedAt, data FROM incident_events
+      WHERE incidentId = ? AND sequence > ? ORDER BY sequence
+    `).all(id, after).map(row => ({ ...row, data: JSON.parse(row.data) }));
+  }
+
+  create(name: string, ownerName: string): Incident {
+    return this.db.transaction(() => {
+      const incident: Incident = {
+        id: randomUUID(), name: name.trim(), ownerId: randomUUID(), startedAt: Date.now(), endedAt: null,
+      };
+      this.db.prepare('INSERT INTO incidents VALUES (@id, @name, @ownerId, @startedAt, @endedAt)').run(incident);
+      this.addMember(incident.id, incident.ownerId, ownerName, incident.startedAt);
+      this.record(incident.id, { type: 'incident.started', actorId: incident.ownerId, name: incident.name }, incident.startedAt);
+      this.record(incident.id, { type: 'participant.joined', actorId: incident.ownerId, name: ownerName.trim() }, incident.startedAt);
+      return incident;
+    }).immediate();
+  }
+
+  join(id: string, name: string): Participant {
+    return this.db.transaction(() => {
+      this.active(id);
+      const member = this.addMember(id, randomUUID(), name, Date.now());
+      this.record(id, { type: 'participant.joined', actorId: member.id, name: member.name }, member.joinedAt);
+      return member;
+    }).immediate();
+  }
+
+  leave(id: string, actorId: string) {
+    return this.db.transaction(() => {
+      this.active(id);
+      const event = this.record(id, { type: 'participant.left', actorId });
+      this.db.prepare('UPDATE participants SET leftAt = ? WHERE incidentId = ? AND id = ?')
+        .run(event.recordedAt, id, actorId);
+      return event;
+    }).immediate();
+  }
+
+  end(id: string, actorId: string) {
+    return this.db.transaction(() => {
+      if (this.active(id).ownerId !== actorId) throw new Error('Owner required');
+      const event = this.record(id, { type: 'incident.ended', actorId });
+      this.db.prepare('UPDATE participants SET leftAt = ? WHERE incidentId = ? AND leftAt IS NULL')
+        .run(event.recordedAt, id);
+      this.db.prepare('UPDATE incidents SET endedAt = ? WHERE id = ?').run(event.recordedAt, id);
+      return event;
+    }).immediate();
+  }
+
+  append(id: string, activity: IncidentActivity) {
+    return this.db.transaction(() => {
+      this.active(id);
+      return this.record(id, activity);
+    }).immediate();
+  }
+
+  private active(id: string) {
+    const incident = this.get(id);
+    if (!incident) throw new Error('Unknown incident');
+    if (incident.endedAt !== null) throw new Error('Incident closed');
+    return incident;
+  }
+
+  private addMember(incidentId: string, id: string, name: string, joinedAt: number): Participant {
+    const member = { incidentId, id, name: name.trim(), joinedAt, leftAt: null };
+    this.db.prepare('INSERT INTO participants VALUES (@incidentId, @id, @name, @joinedAt, @leftAt)').run(member);
+    return member;
+  }
+
+  // All writers hold an IMMEDIATE transaction so two connections cannot allocate the same sequence.
+  private record(incidentId: string, data: IncidentEventData, recordedAt = Date.now()): IncidentEvent {
+    // The owner retains authority to close the incident after leaving the live room.
+    if (data.type !== 'incident.ended' && data.actorId !== null && !this.db.prepare(
+      'SELECT 1 FROM participants WHERE incidentId = ? AND id = ? AND leftAt IS NULL'
+    ).get(incidentId, data.actorId)) throw new Error('Active participant required');
+
+    const result = this.db.prepare(`
+      INSERT INTO incident_events (incidentId, sequence, recordedAt, data)
+      SELECT ?, coalesce(max(sequence), 0) + 1, ?, ? FROM incident_events WHERE incidentId = ?
+      RETURNING sequence
+    `).get(incidentId, recordedAt, JSON.stringify(data), incidentId) as { sequence: number };
+    return { incidentId, sequence: result.sequence, recordedAt, data };
+  }
+}
