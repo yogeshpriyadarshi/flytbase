@@ -3,7 +3,7 @@ import { Cartographic, EntityCollection, JulianDate, Math as GeoMath } from 'ces
 import { draw } from './mapShapes';
 
 const points = [
-  { latitude: 18.56, longitude: 73.69 },
+  { latitude: 18.56131, longitude: 73.69443 },
   { latitude: 18.561, longitude: 73.694 },
   { latitude: 18.562, longitude: 73.69 },
 ];

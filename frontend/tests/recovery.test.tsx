@@ -53,6 +53,8 @@ it('keeps emergency delivery and receipts working through socket refusal, replay
       const { messages } = await requestRoom<{ messages: ChatMessage[] }>(path + '/messages', owner);
       expect(messages[0].acknowledgements).toHaveLength(1);
       const delta = await requestRoom<{ messages: ChatMessage[] }>(path + '/messages?after=' + messages[0].sequence, owner);
+      expect(delta.messages[0]?.acknowledgements.length ?? 0,
+        'Owner polling after the original message must receive the guest receipt').toBe(1);
       expect(delta.messages).toEqual(messages);
     });
     await act(async () => { await requestRoom(path + '/end', owner, {}); });

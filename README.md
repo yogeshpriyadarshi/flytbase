@@ -1,10 +1,15 @@
-# FlytBase Cockpit
+# FlytBase Live Incident Response
 
-A small drone cockpit that runs on your laptop with one command. It has a live
-map with docks and drones, a telemetry panel, a video feed, and a simulator that
-produces all of the data. You build your feature on top of it.
+Create a shared incident room, invite responders, watch assigned drones and
+review what happened. The starter cockpit remains available at `/cockpit`.
 
-Everything runs in Docker. You do not need Node, npm or any account or API key.
+**Start locally** from this checkout with `docker compose up --build -d`,
+then open [Incident Response](http://localhost:4010). Use a private window
+for the second participant. Keep the stack on a trusted machine.
+
+- [Two-page design document](docs/design.pdf)
+- [Requirement checks and limitations](docs/coverage.md)
+- [Bug demonstration and recording guide](docs/demo.md)
 
 Local pages
 
@@ -173,8 +178,8 @@ docker compose version
 ## 2. Run it
 
 ```bash
-git clone https://github.com/FlytBaseAILabs/flytbase-ahc-swe-qa-hackathon.git
-cd flytbase-ahc-swe-qa-hackathon
+git clone https://github.com/yogeshpriyadarshi/flytbase.git
+cd flytbase
 docker compose watch
 ```
 
@@ -186,7 +191,11 @@ Have Node 20 and prefer running without Docker? See [Running without Docker](#ru
 
 ## 3. Check it works
 
-You should see all three of these within about 30 seconds:
+Open http://localhost:4010 and create an incident. Check the participant list,
+invite a guest and use **Move my pin**. Both windows should show the change.
+
+For the original starter checks, open http://localhost:4010/cockpit.
+Within about 30 seconds check the following items.
 
 1. The badge in the top bar says **socket connected**.
 2. Four drones (**Drone 1** to **Drone 4**), each with its dock, are in the device list and on the map. Select one; battery,

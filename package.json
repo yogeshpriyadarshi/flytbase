@@ -3,6 +3,7 @@
   "private": true,
   "workspaces": ["protocol", "backend", "simulator", "frontend"],
   "scripts": {
+    "drill": "node scripts/drill.mjs",
     "dev": "concurrently -k -n backend,simulator,frontend -c blue,green,magenta \"npm run dev:backend\" \"npm run dev:simulator\" \"npm run dev:frontend\"",
     "dev:backend": "npm run dev -w backend",
     "dev:simulator": "npm run dev -w simulator",

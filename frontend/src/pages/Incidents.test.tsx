@@ -187,13 +187,15 @@ it('highlights an emergency outside chat until the acknowledgement is confirmed'
   const alert = { sequence: 7, sentAt: Date.now(), senderId: 'a', public: true, recipients: ['b'],
     text: 'Pull back', emergency: true, acknowledgements: [] };
   act(() => feed.send('chat:history', [alert]));
-  expect(screen.getByRole('alert')).toHaveTextContent('Pull back');
+  expect(screen.queryByRole('alert')?.textContent ?? 'No visible alert', 'Emergency must be visible while chat is closed').toContain('Pull back');
   fetch.mockResolvedValueOnce(Response.json({ ...alert, acknowledgements: [{ actorId: 'b', recordedAt: Date.now() }] }));
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Acknowledge' })); });
   expect(fetch.mock.calls.at(-1)![0]).toMatch(/messages\/7\/ack$/);
   expect(screen.queryByRole('alert')).toBeNull();
   act(() => feed.send('chat:message', alert));
   expect(screen.queryByRole('alert')).toBeNull();
+  act(() => feed.send('chat:history', [alert]));
+  expect(screen.queryByRole('alert')?.textContent ?? 'clear', 'Older replay must preserve the confirmed receipt').toBe('clear');
 });
 
 it('opens a read-only review and reconstructs the map before a participant left', async () => {

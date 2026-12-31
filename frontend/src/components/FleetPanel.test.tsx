@@ -78,9 +78,9 @@ it('waits for actual frames and ages a stalled video even when WebRTC says playi
   tick(250);
   expect(screen.getByText('Live')).toBeVisible();
   tick(2250);
-  expect(screen.getByText('Delayed')).toBeVisible();
+  expect.soft(container.querySelector('[data-fresh]')?.textContent, 'Frame count unchanged for 2.25 s').toBe('Delayed');
   tick(3000);
-  expect(screen.getByText('Stale')).toBeVisible();
+  expect(container.querySelector('[data-fresh]')?.textContent, 'Frame count unchanged for 5.25 s').toBe('Stale');
   rerender(<IncidentVideo url="/first" name="Scout" offline/>);
   expect(screen.getByText('Disconnected')).toBeVisible();
   expect(container.querySelector('video')).toBeNull();
