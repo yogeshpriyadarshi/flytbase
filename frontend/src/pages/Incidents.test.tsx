@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import type { ComponentProps } from 'react';
 import type { ResponseMap } from '../components/ResponseMap';
@@ -154,7 +154,7 @@ it('keeps a private draft after a timeout, reuses its key and merges HTTP and li
     { id: 'a', name: 'Alex', leftAt: null, online: true },
     { id: 'b', name: 'Sam', leftAt: null, online: false },
   ]));
-  fireEvent.click(screen.getByText('Chat'));
+  fireEvent.click(screen.getByRole('button', { name: 'Chat', expanded: false }));
   fireEvent.change(screen.getByLabelText('Send to'), { target: { value: 'selected' } });
   fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Check gate' } });
   expect(screen.getByText('Send privately')).toBeDisabled();
@@ -220,4 +220,48 @@ it('opens a read-only review and reconstructs the map before a participant left'
   expect(screen.queryByText('End incident')).toBeNull();
   expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/abc/review?after=0'),
     expect.objectContaining({ method: 'GET', headers: expect.objectContaining({ Authorization: 'Bearer ' + invitation }) }));
+});
+
+
+it('uses room shortcuts without losing chat drafts or map access', async () => {
+  sessionStorage.setItem('incident:abc', 'a'.repeat(64));
+  const fetch = openEntry('/room/abc', true);
+  await screen.findByText('Alex (you)');
+  const nav = within(screen.getByLabelText('Room shortcuts'));
+  const jump = (name: string) => fireEvent.click(nav.getByText(name));
+  jump('Chat');
+  fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Check north entrance' } });
+  jump('Team');
+  expect(screen.getByLabelText('Invite your team')).toBeVisible();
+  jump('Drones');
+  jump('Map');
+  jump('Chat');
+  expect(screen.getByLabelText('Message')).toHaveValue('Check north entrance');
+  fetch.mockResolvedValueOnce(Response.json({
+    incident: { name: 'Site', startedAt: 1, endedAt: null }, participants: [],
+    events: [{ data: { type: 'simulator.event', description: 'Test event' }, sequence: 1, recordedAt: 1 }],
+    cursor: 1, more: false,
+  }));
+  jump('History');
+  expect(await screen.findByText(/Catch up/)).toBeVisible();
+  expect(screen.getByText('Hide timeline')).toBeVisible();
+});
+
+it('ends a disconnected session through the chat fallback when the socket is refused', async () => {
+  sessionStorage.setItem('incident:abc', 'b'.repeat(64));
+  const fetch = openEntry('/room/abc', false);
+  await screen.findByText('Sam (you)');
+  vi.useFakeTimers();
+  try {
+    fetch.mockResolvedValueOnce(Response.json({ error: 'Ended' }, { status: 410 }));
+    act(() => feed.send('disconnect'));
+    await act(async () => { await vi.advanceTimersByTimeAsync(2100); });
+    expect(screen.getByText('Incident ended')).toBeVisible();
+    expect(sessionStorage.getItem('incident:abc')).toBeNull();
+    const calls = fetch.mock.calls.length;
+    await act(async () => { await vi.advanceTimersByTimeAsync(6000); });
+    expect(fetch.mock.calls).toHaveLength(calls);
+  } finally {
+    vi.useRealTimers();
+  }
 });

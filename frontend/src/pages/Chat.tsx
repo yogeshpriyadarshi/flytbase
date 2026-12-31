@@ -16,6 +16,7 @@ interface ChatProps {
   annotations: Annotation[];
   messages: ChatMessage[];
   offline: boolean;
+  reconnecting: boolean;
   open: boolean;
   send: (input: ChatDraft | number) => Promise<void>;
   locate: (point: SharedLocation) => void;
@@ -92,7 +93,7 @@ function encode(file: File): Promise<string> {
   });
 }
 
-export function Chat({ id, drones, token, members, selfId, annotations, messages, offline, send, locate, open }: ChatProps) {
+export function Chat({ id, drones, token, members, selfId, annotations, messages, offline, reconnecting, send, locate, open }: ChatProps) {
   const [text, setText] = useState('');
   const [audience, setAudience] = useState<'everyone' | 'selected' | 'emergency'>('everyone');
   const [selected, setSelected] = useState<string[]>([]);
@@ -197,6 +198,9 @@ export function Chat({ id, drones, token, members, selfId, annotations, messages
         </article>;
       })}
     </div>
+    {reconnecting && <div className="connection-note" role="status">
+      {offline ? 'Reconnecting. Your draft is unsent.' : 'Chat updates every 3 seconds. Live positions are paused.'}
+    </div>}
     <form onSubmit={submit}>
       <fieldset disabled={busy}>
         <select aria-label="Send to" value={audience} onChange={e => {
@@ -213,7 +217,7 @@ export function Chat({ id, drones, token, members, selfId, annotations, messages
             <input type="checkbox" checked={selected.includes(p.id)} onChange={e => {
               changed();
               setSelected(e.target.checked ? [...selected, p.id] : selected.filter(value => value !== p.id));
-            }}/>{p.name}{!p.online && ' (offline)'}
+            }}/>{p.name}{reconnecting ? ' (status unknown)' : !p.online && ' (offline)'}
           </label>)}
           {!!missing.length && <button type="button" onClick={() => {
             changed(); setSelected(selected.filter(person => !missing.includes(person)));

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { DeviceInfo, FleetSnapshot, IncidentDrone } from '@cockpit/protocol';
 import { battery, batteryWarning, flatten, freshness, readingState } from './freshness';
 import { IncidentVideo } from './IncidentVideo';
@@ -24,14 +24,30 @@ function Status({ drone, topic, now, offline }: { drone: IncidentDrone; topic: s
   </span>;
 }
 
-function DroneDetails({ drone, now, offline, select }: Pick<Props, 'now' | 'offline' | 'select'> & { drone: IncidentDrone }) {
+type Connection = EventTarget & { saveData?: boolean; effectiveType?: string; downlink?: number };
+
+function useLimitedNetwork() {
+  const connection = (navigator as Navigator & { connection?: Connection }).connection;
+  const limited = () => !!connection?.saveData || ['slow-2g', '2g', '3g'].includes(connection?.effectiveType ?? '')
+    || (connection?.downlink !== undefined && connection.downlink < 1.5);
+  const [slow, setSlow] = useState(limited);
+  useEffect(() => {
+    const update = () => setSlow(limited());
+    connection?.addEventListener?.('change', update);
+    return () => connection?.removeEventListener?.('change', update);
+  }, [connection]);
+  return slow;
+}
+
+function DroneDetails({ drone, now, offline, select, paused }: Pick<Props, 'now' | 'offline' | 'select'> & { drone: IncidentDrone; paused: boolean }) {
   const position = drone.position;
   const percent = battery(drone);
   const flight = (drone.samples.flight_status?.value as {flight_status?: string})?.flight_status;
   const alert = drone.samples.alerts?.value as {message?: string} | undefined;
   const positionState = freshness(position?.timestamp, now, drone.connected && !offline, !!position && drone.available);
   return <div className="drone-details">
-    <IncidentVideo key={drone.id + drone.videoUrl + offline} url={drone.videoUrl} name={drone.name} offline={offline}/>
+    {paused ? <div className="video-paused">Video paused to save data. Alerts and telemetry stay on.</div>
+      : <IncidentVideo key={drone.id + drone.videoUrl + offline} url={drone.videoUrl} name={drone.name} offline={offline}/>}
     <div className="flight-data">
       <div className="flight-stat"><strong>{typeof flight === 'string' ? flight.replaceAll('_', ' ') : 'Flight status'}</strong>
         <Status drone={drone} topic="flight_status" now={now} offline={offline}/></div>
@@ -61,6 +77,9 @@ function DroneDetails({ drone, now, offline, select }: Pick<Props, 'now' | 'offl
 }
 
 export function FleetPanel({ fleet, catalog, selected, select, owner, assign, offline, now }: Props) {
+  const limited = useLimitedNetwork();
+  const [video, setVideo] = useState(() => sessionStorage.getItem('incident-video-mode') ?? 'auto');
+  const paused = video === 'off' || (video === 'auto' && limited);
   const [editing, setEditing] = useState<string[]>();
   const [working, setWorking] = useState(false);
   const [error, setError] = useState(false);
@@ -106,6 +125,16 @@ export function FleetPanel({ fleet, catalog, selected, select, owner, assign, of
         {d.name} · {warning} · {battery(d)}% ({state})
       </div>;
     })}
-    {selected && <DroneDetails key={selected.id} drone={selected} select={select} now={now} offline={offline}/>}
+    <label className="video-mode">Camera
+      <select value={video} onChange={e => {
+        setVideo(e.target.value);
+        sessionStorage.setItem('incident-video-mode', e.target.value);
+      }}>
+        <option value="auto">Auto · network</option>
+        <option value="off">Pause video</option>
+        <option value="on">Play video</option>
+      </select>
+    </label>
+    {selected && <DroneDetails paused={paused} key={selected.id} drone={selected} select={select} now={now} offline={offline}/>}
   </section>;
 }

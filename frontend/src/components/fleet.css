@@ -42,3 +42,12 @@
   .live-room .fleet-list button {min-width:126px}
   .live-room .fleet button {min-height:42px}
 }
+.live-room .video-mode {display:flex; gap:8px; align-items:center; justify-content:space-between; margin:0; padding:8px 12px}
+.video-mode select {color:#193557; background:white; border:1px solid #cbd5e1; border-radius:8px; padding:8px; min-width:0}
+.video-paused {padding:16px; background:#102640; color:#eef5ff}
+@media(max-width:780px) {
+  .video-mode select {min-height:44px; font-size:16px}
+  .live-room .fleet-list {scroll-snap-type:x proximity; padding-bottom:8px}
+  .live-room .fleet-list button {scroll-snap-align:center}
+  .live-room .sample-groups summary {min-height:38px; padding-block:8px}
+}

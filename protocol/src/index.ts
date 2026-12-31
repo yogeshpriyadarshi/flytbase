@@ -361,6 +361,12 @@ export interface ChatMessage extends ChatContent {
   acknowledgements: { actorId: string; recordedAt: number }[];
 }
 
+export interface ChatUpdates {
+  cursor: number;
+  messages: ChatMessage[];
+  participants: Participant[];
+}
+
 export type Freshness = 'Live' | 'Delayed' | 'Stale' | 'Disconnected' | 'Unavailable';
 export const liveWindowMs = 2000;
 export const staleAfterMs = 5000;

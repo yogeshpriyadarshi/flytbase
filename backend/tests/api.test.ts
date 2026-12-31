@@ -251,6 +251,12 @@ describe('live incident rooms', () => {
     expect(await next<ChatMessage[]>(open(id, pilot.auth.slice(7)), 'chat:history')).toMatchObject([{ text }]);
     expect(await next<ChatMessage[]>(open(id, token), 'chat:history')).toEqual([]);
     expect(received).toHaveLength(0);
+    const fallback = url + '/messages?after=' + sent.body.sequence;
+    expect((await request(app.app).get(fallback).set('Authorization', pilot.auth).expect(200)).body.messages)
+      .toMatchObject([{ text, acknowledgements: [{ actorId: medic.actor }] }]);
+    const excluded = await request(app.app).get(fallback).set('Authorization', 'Bearer ' + token).expect(200);
+    expect(excluded.body.messages).toEqual([]);
+    await request(app.app).get(url + '/messages?after=-1').set('Authorization', sender.auth).expect(400);
     const activity = url + '/activity?after=' + sent.body.sequence;
     const privatePage = await request(app.app).get(activity).set('Authorization', pilot.auth).expect(200);
     expect(privatePage.text).toContain('chat.acknowledged');
@@ -258,6 +264,7 @@ describe('live incident rooms', () => {
     expect(filtered.text).not.toContain('chat.acknowledged');
     await request(app.app).post(url + '/leave').set('Authorization', medic.auth).expect(204);
     await request(app.app).get(path + '/file').set('Authorization', medic.auth).expect(403);
+    await request(app.app).get(fallback).set('Authorization', medic.auth).expect(403);
     await request(app.app).post(url + '/end').set('Authorization', 'Bearer ' + token).expect(204);
     await request(app.app).get(path + '/file').set('Authorization', pilot.auth).expect(410);
     const review = await request(app.app).get(url + '/review').set('Authorization', 'Bearer ' + reviewKey).expect(200);

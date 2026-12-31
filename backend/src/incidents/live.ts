@@ -80,7 +80,8 @@ export function attachIncidentRooms(io: Server, store: IncidentStore, org: strin
           longitude: SIM_SITE.longitude + radius * Math.sin(angle) });
       }
     }
-    socket.emit('chat:history', store.messages(id, actorId));
+    const chat = store.chatUpdates(id, actorId, 0);
+    socket.emit('chat:history', chat.messages, chat.cursor);
     socket.emit('annotations', store.annotations(id));
     const assigned = assignments.get(id) ?? store.droneIds(id);
     assignments.set(id, assigned);

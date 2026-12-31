@@ -130,7 +130,7 @@ export function Room() {
   const [action, setAction] = useState<'leave' | 'end'>();
   const [busy, setBusy] = useState(false);
   const [ownerLeft, setOwnerLeft] = useState(() => sessionStorage.getItem(key(id) + ':left') === 'yes');
-  const { room, members, status, setStatus, offline, now, fleet, catalog, assign, presence, move, annotations, annotate, messages, sendChat } = useLiveRoom(id, token, ownerLeft);
+  const { room, chatAvailable, members, status, setStatus, offline, now, fleet, catalog, assign, presence, move, annotations, annotate, messages, sendChat } = useLiveRoom(id, token, ownerLeft);
   const [selectedId, setSelectedId] = useState('');
   const selected = fleet.drones.find(d => d.id === selectedId) ?? fleet.drones.find(d => d.available) ?? fleet.drones[0];
   const [draft, setDraft] = useState<Draft>();
@@ -140,6 +140,7 @@ export function Room() {
   const [chatOpen, setChatOpen] = useState(false);
   const [seen, setSeen] = useState(0);
   const [snapshot, setSnapshot] = useState<SharedLocation>();
+  const workspace = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLElement>(null);
   const mapArea = useRef<HTMLDivElement>(null);
   const [moving, setMoving] = useState(false);
@@ -202,6 +203,16 @@ export function Room() {
     setChatOpen(open);
     if (open) panel.current?.scrollIntoView?.({ block: 'nearest' });
     if (panel.current) panel.current.scrollTop = 0;
+  }
+  function jump(target: 'team' | 'chat' | 'map' | 'fleet' | 'history') {
+    if (target === 'team' || target === 'chat') toggleChat(target === 'chat');
+    if (target === 'history') setHistoryOpen(true);
+    requestAnimationFrame(() => {
+      const root = workspace.current;
+      const section = target === 'map' ? mapArea.current : target === 'fleet' ? root?.querySelector('.fleet')
+        : target === 'history' ? root?.parentElement?.querySelector('.timeline') : panel.current;
+      section?.scrollIntoView?.({ block: 'start' });
+    });
   }
   function showLocation(location: SharedLocation) {
     setSnapshot(location);
@@ -267,13 +278,24 @@ export function Room() {
         {chatOpen ? 'Team & map' : 'Chat' + (unread ? ' (' + unread + ')' : '')}
       </button>{button('leave')}{owner && button('end')}</footer>
     </div>
+    {offline && <div className="connection-note" role="status">
+      {chatAvailable ? 'Chat available · Checking for messages every 3 seconds. Map and telemetry show last known data.'
+        : 'Reconnecting · Your draft stays in this tab. Messages and map updates are paused.'}
+    </div>}
     {urgent && <section className="emergency-banner" role="alert">
       <div><strong>Emergency · {members.find(m => m.id === urgent.senderId)?.name} · {new Date(urgent.sentAt).toLocaleTimeString()}</strong>
         <div>{urgent.text}</div>{alerts.length > 1 && <span>{alerts.length - 1} more pending</span>}</div>
-      <Receipt key={urgent.sequence} message={urgent} selfId={room.selfId} offline={offline} send={sendChat}/>
+      <Receipt key={urgent.sequence} message={urgent} selfId={room.selfId} offline={!chatAvailable} send={sendChat}/>
     </section>}
     {historyOpen && <Timeline id={id} token={token}/>}
-    <div className="workspace">
+    <nav className="room-nav" aria-label="Room shortcuts">
+      <button onClick={() => jump('map')}>Map</button>
+      <button onClick={() => jump('fleet')}>Drones</button>
+      <button onClick={() => jump('team')}>Team</button>
+      <button onClick={() => jump('chat')}>Chat{!chatOpen && unread > 0 && <b>{unread > 99 ? '99+' : unread}</b>}</button>
+      <button onClick={() => jump('history')}>History</button>
+    </nav>
+    <div className="workspace" ref={workspace}>
       <FleetPanel fleet={fleet} catalog={catalog} owner={owner} selected={selected} offline={offline}
         now={now} assign={assign} select={d => {
           setSelectedId(d.id);
@@ -301,7 +323,7 @@ export function Room() {
           <button aria-pressed={chatOpen} onClick={() => toggleChat(true)}>Messages{!chatOpen && unread ? ' · ' + unread : ''}</button>
         </div>
         <Chat drones={fleet.drones} id={id} token={token} selfId={room.selfId} members={members} annotations={annotations} messages={messages}
-          open={chatOpen} offline={offline} send={sendChat} locate={showLocation}/>
+          open={chatOpen} reconnecting={offline} offline={!chatAvailable} send={sendChat} locate={showLocation}/>
         <div hidden={chatOpen}>
         {room.invitation && <Invitation url={location.origin + '/join/' + id + '#' + room.invitation}/>}
         <AnnotationList items={annotations} members={members} selfId={room.selfId} owner={owner}
@@ -319,7 +341,7 @@ export function Room() {
                 {left ? 'Left' : offline ? 'Connection unknown' : live ? 'Online' : 'Disconnected'}
                 {p.id === room.incident.ownerId && ' · Owner'}
               </div>
-              {!left && location && <button className="locate" onClick={() => setFocus({ ...location })}
+              {!left && location && <button className="locate" onClick={() => { setFocus({ ...location }); jump('map'); }}
                 aria-label={'Locate ' + p.name + ' on map'}>
                 <b data-fresh={locationState(p)}>{locationState(p)}</b> {coords(location)} ↗
               </button>}

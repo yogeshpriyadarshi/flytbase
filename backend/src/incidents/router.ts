@@ -94,6 +94,12 @@ export function incidentRouter(store: IncidentStore, live?: {
     }
   }
 
+  router.get('/:id/messages', authorized((res, incident, member, _token, req) => {
+    const after = Number(req.query.after ?? 0);
+    if (!Number.isSafeInteger(after) || after < 0) return res.sendStatus(400);
+    res.json(store.chatUpdates(incident.id, member.id, after));
+  }));
+
   router.post('/:id/messages', authorized((res, incident, member, _token, req) => {
     publish(res, incident.id, () => store.sendMessage(incident.id, member.id, req.body, live?.drone(incident.id, req.body?.context?.deviceId) ?? null));
   }));

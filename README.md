@@ -38,6 +38,33 @@ owner can edit or remove a mark. Use **Undo** to remove the last point or
 **Redraw** to replace the boundary. If someone else saves a newer revision,
 cancel your draft and edit the latest version.
 
+### Phones and unstable connections
+
+On screens up to 1120 px wide, use the bottom shortcuts to jump between the
+map, drones, team, chat and history. Switching sections preserves the draft.
+The default Docker URLs use localhost. For testing the layout on one machine,
+use the browser’s responsive mode. A separate device needs reachable API,
+video and WebRTC addresses on a trusted network.
+
+Under **Drones → Camera**, Auto pauses video when the browser reports data
+saving, a 3G or slower connection, or less than 1.5 Mbps downstream. Select
+**Pause video** manually if the browser has no network information. **Play
+video** overrides the automatic pause. The choice lasts for the tab.
+
+If the incident socket drops, the map shows last known data and editing stops.
+After two seconds, the app checks for messages and receipts over HTTP. It
+checks again three seconds after each response until the live room recovers.
+A complete outage keeps unsent drafts in the open tab. Send them once access
+returns. There is no automatic send queue.
+
+Run `npm run test -w frontend -- tests/recovery.test.tsx` from the repository
+root with all workspaces installed. This runs the React room in jsdom against
+an isolated backend with SQLite and real sockets. It exercises a temporary
+socket refusal, an emergency and receipt over HTTP, recovery and closure.
+The map is mocked. For a visual check, try a 360 px viewport, rotate to
+landscape, open chat with the keyboard visible, and verify the map and
+acknowledgement controls remain reachable.
+
 ### Timeline and closed review
 
 Open **Timeline** in a live room for highlights. Choose **All events** for

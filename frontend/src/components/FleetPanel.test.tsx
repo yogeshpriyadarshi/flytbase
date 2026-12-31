@@ -122,3 +122,31 @@ it('detects low frame rate using browser presentation callbacks and recovers on 
     else Reflect.deleteProperty(proto, 'cancelVideoFrameCallback');
   }
 });
+
+it('pauses video on limited connections, preserves alerts and respects manual overrides', () => {
+  const network = Object.assign(new EventTarget(), { effectiveType: '4g', saveData: false });
+  const original = Object.getOwnPropertyDescriptor(navigator, 'connection');
+  Object.defineProperty(navigator, 'connection', { value: network, configurable: true });
+  try {
+    render(<FleetPanel fleet={{ drones: [scout], simulatorConnected: true }} selected={scout} catalog={[]}
+      owner={false} offline={false} select={vi.fn()} assign={vi.fn()} now={10000}/>);
+    expect(media.start).toHaveBeenCalledTimes(1);
+    network.saveData = true;
+    act(() => { network.dispatchEvent(new Event('change')); });
+    expect(media.close).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/Video paused/)).toBeVisible();
+    expect(screen.getByRole('alert')).toHaveTextContent('Low battery');
+    fireEvent.change(screen.getByLabelText('Camera'), { target: { value: 'on' } });
+    expect(media.start).toHaveBeenCalledTimes(2);
+    fireEvent.change(screen.getByLabelText('Camera'), { target: { value: 'off' } });
+    network.saveData = false;
+    act(() => { network.dispatchEvent(new Event('change')); });
+    expect(media.start).toHaveBeenCalledTimes(2);
+    fireEvent.change(screen.getByLabelText('Camera'), { target: { value: 'auto' } });
+    expect(media.start).toHaveBeenCalledTimes(3);
+  } finally {
+    if (original) Object.defineProperty(navigator, 'connection', original);
+    else Reflect.deleteProperty(navigator, 'connection');
+    sessionStorage.removeItem('incident-video-mode');
+  }
+});

@@ -117,3 +117,32 @@
   .live-room .drawing-tools button,.live-room .drawing-editor button,.live-room .mark-actions button {min-height:42px}
   .live-room .drawing-editor input {flex-basis:100%}
 }
+.live-room .connection-note {padding:10px 18px; background:#fff3ce; color:#714200; font-weight:600; font-size:14px}
+.live-room .room-nav {display:none}
+.live-room .room-heading > div,.live-room aside,.live-room .map-bar > span {min-width:0; overflow-wrap:anywhere}
+@media(max-width:1120px) {
+  .response:has(.live-room) main {padding:10px 2vw calc(84px + env(safe-area-inset-bottom))}
+  .live-room .room-nav {
+    display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); position:fixed; bottom:0; left:0; right:0;
+    z-index:15; background:white; border-top:1px solid #cbd5e1; box-shadow:0 -4px 16px #142c4814;
+    padding:6px 4px calc(6px + env(safe-area-inset-bottom));
+  }
+  .live-room .room-nav button {border:0; padding:4px 0; font-size:13px; min-height:46px; color:#194ca8}
+  .live-room .room-nav b {display:inline-block; margin-left:2px; padding:1px 4px; border-radius:9px; background:#2159e6; color:white; font-size:10px}
+  .live-room :is(.map-area,.fleet,aside,.timeline) {scroll-margin-top:10px}
+  .live-room:has(.emergency-banner) :is(.map-area,.fleet,aside,.timeline) {scroll-margin-top:32vh}
+  .live-room :is(input,button,select,textarea) {scroll-margin-bottom:82px}
+}
+@media(max-width:600px) {
+  .response:has(.live-room) header {padding:10px 14px}
+  .live-room .room-heading footer {display:grid; width:100%; grid-template-columns:repeat(2,minmax(0,1fr))}
+  .live-room .room-heading button {min-height:44px; white-space:normal; padding:7px}
+  .live-room aside {padding:14px}
+  .live-room .map-tools button,.live-room .locate,.live-room .mark-name {min-height:44px}
+  .live-room .chat-log {height:34dvh; min-height:150px}
+  .live-room .invite div {flex-wrap:wrap}
+  .live-room .invite input {flex:1 1 140px}
+  .live-room .emergency-banner {padding:10px 14px}
+  .response .timeline .history-tools {flex-wrap:wrap}
+  .response .timeline .history-tools input {flex:1}
+}

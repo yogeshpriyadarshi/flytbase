@@ -212,6 +212,19 @@ export class IncidentStore {
     return messages;
   }
 
+  // Return changed conversations, including receipts for older messages.
+  chatUpdates(id: string, actorId: string, after: number) {
+    const changes = this.db.prepare<[string, number], { sequence: number; original: number }>(`
+      SELECT sequence, coalesce(json_extract(data, '$.messageSequence'), sequence) AS original
+      FROM incident_events WHERE incidentId = ? AND sequence > ?
+      AND json_extract(data, '$.type') IN ('chat.sent', 'chat.acknowledged')
+      ORDER BY sequence
+    `).all(id, after);
+    const changed = new Set(changes.map(row => row.original));
+    const messages = changed.size ? this.messages(id, actorId).filter(m => changed.has(m.sequence)) : [];
+    return { messages, cursor: changes.at(-1)?.sequence ?? after, participants: this.participants(id) };
+  }
+
   messages(id: string, actorId: string) {
     return [...this.chatLog(id).values()].filter(m => visibleTo(m, actorId));
   }

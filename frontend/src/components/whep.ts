@@ -101,20 +101,23 @@ export function playWhep(url: string, video: HTMLVideoElement, onState: (s: Whep
     onState(first ? 'connecting' : 'reconnecting');
     first = false;
     const attempt = pending = new AbortController();
-    const timeout = setTimeout(() => attempt.abort(), 10000);
+    // A successful SDP exchange can still leave ICE waiting forever for media.
+    const timeout = setTimeout(() => {
+      if (pending === attempt && !cancelled) scheduleRetry();
+    }, 10000);
+    attempt.signal.addEventListener('abort', () => clearTimeout(timeout), { once: true });
     try {
       const next = pc = new RTCPeerConnection({ iceServers: [] });
       next.onconnectionstatechange = () => {
         if (pc === next && ['failed', 'disconnected', 'closed'].includes(next.connectionState)) scheduleRetry();
       };
       await openSession(next, url, video, attempt.signal, () => {
+        clearTimeout(timeout);
         onState('playing');
         watchStall();
       });
     } catch {
       if (pending === attempt) scheduleRetry();
-    } finally {
-      clearTimeout(timeout);
     }
   };
 
